@@ -1,5 +1,7 @@
 # ทดสอบกล้อง OV2640 กับ Gateway
 
+> **หมายเหตุ (28 พ.ย. 2569):** Gateway เปลี่ยนเป็น Raspberry Pi 5 + USB webcam แล้ว เอกสารนี้อธิบายการออกแบบเดิมบน ESP32-S3 ดูการออกแบบปัจจุบันที่ [Smart_Garage_Handoff.md](../docs/Smart_Garage_Handoff.md)
+
 เฟิร์มแวร์ทดสอบนี้ใช้ไดรเวอร์ [esp32-camera](https://github.com/espressif/esp32-camera) ที่มากับ Arduino ESP32 เพื่อถ่ายภาพ JPEG 320×240 จากกล้อง DVP ผ่าน USB Serial บน YD ESP32-S3 N16R8 ภาพจะถูกบันทึกลงเครื่องที่รันสคริปต์ ส่วน Gateway ESP-IDF และ Face Recognition เป็นขั้นตอนรวมระบบภายหลัง
 
 1. ตรวจชื่อรุ่นกล้องและบอร์ดแปลง เทียบผังขา แรงดันเลี้ยง และด้านหน้าสัมผัสสายแพกับคู่มือของรุ่นจริงก่อนจ่ายไฟ

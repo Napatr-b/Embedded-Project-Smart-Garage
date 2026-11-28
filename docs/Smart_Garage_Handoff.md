@@ -1,59 +1,76 @@
-# Smart Garage project handoff
+# Smart Garage: design handoff
 
-Use this brief as context for continuing the CEDT Embedded Systems miniature Smart Garage project. Use the current design below when older files disagree with it. Reply in Thai when asked, and keep familiar technical terms such as Gateway, UART and Face Recognition in English.
+Source of truth for the current design (updated 28 Nov 2026). Where older files disagree (the proposal PDF, the drawio diagram, `wiring.md`, `framework-decision.md`, the ESP32-S3 `gateway/` firmware), this file wins. The work plan and schedule are in [PLAN.md](PLAN.md).
 
-## Status update — 11 Nov 2026
+## Goal
 
-- The proposal PDF has been submitted. No instructor feedback has come back, and none is expected.
-- Parts are still being bought. Nothing has been tested and no code has been written yet.
-- Toolchain: PlatformIO in VS Code, with Arduino as an option where it's more convenient. Note: ESP-WHO is an ESP-IDF project, and current Arduino cores no longer include face recognition. The likely setup is the Gateway on PlatformIO with `framework = espidf` (or Arduino as an IDF component), and the Sensor Node on PlatformIO with Arduino.
-- **IR is back in the design as an IR obstacle (reflective) sensor**, not a break-beam pair. It sits on the Gateway as an extra sensor type (protecting M1 if the camera slips) and is planned for door-path obstruction detection and/or the E2 ISR input. Reflective sensors have short range and react to ambient light and dark surfaces, so tune the potentiometer on the actual model.
-- Next milestone: checkpoint video, Fri 20 Nov 2026 (sensor node → gateway → cloud → dashboard). Prioritise UART + Supabase parking events + a basic dashboard first, and bench-test the camera alongside.
-- Recommended E items: E1, E2, E4, E5, E7 (E7 counts on the Gateway per FAQ #4), with E6 as a spare. E3 is a poor fit for an always-on garage. Explain any change from the proposal in the report.
-- Notes still open: on the N16R8, GPIO35–37 are used by the PSRAM, so map all pins on paper first. A browser dashboard needs MQTT over WSS. Scalability: plan either a second physical node on UART2 or 2 simulated nodes, with the node ID in every message.
+A tabletop garage that opens a sliding door for an enrolled face, shows whether the bay is occupied, turns on lighting in the dark, logs environmental readings and door/parking events to the cloud, and supports remote status, control and alerts.
 
-## Goal and current status
+## Change history
 
-Build a tabletop garage that opens a sliding door for an enrolled person, shows whether the bay is occupied, turns on lighting in the dark, logs environmental readings and door events, and supports remote status and control. The proposal draft, architecture diagram and animated Blender concept exist. The gateway ESP32-S3 is already owned. Hardware integration, the face recognition demo, and cloud deployment are still unverified.
+| Date | Change | Why |
+|---|---|---|
+| 16 Nov | Repo, dashboard, ESP-IDF gateway, UART link | Initial build |
+| 18 Nov | Google Sheets → Supabase (parking events via `POST /api/parking`) | Proper database + dashboard history |
+| 18 Nov | UART → ESP-NOW between node and gateway | Breadboard UART wiring kept failing |
+| 18 Nov | Ultrasonic moved to the Sensor Node | Bring-up; kept as the design |
+| 23 Nov | OV2640 camera test on the ESP32-S3 | Camera did not work |
+| 28 Nov | **Gateway: ESP32-S3 → Raspberry Pi 5 + USB webcam** | Camera failure; Face Recognition is much easier in Python/OpenCV (course FAQ #1 allows a Pi gateway) |
+
+Explain the gateway, link and sensor changes against the proposal in the report.
 
 ## Current design
 
 | Part | Design |
 |---|---|
-| Gateway | ESP32-S3 N16R8 (16 MB flash, 8 MB octal PSRAM). Receives UART data, reads both ultrasonic sensors and the IR obstacle sensor, runs local Face Recognition, controls the door servo, and connects to cloud services. |
-| Sensor Node | Separate ESP32 DOIT DevKit. Reads LDR, DHT22 and ENS160. Controls the LED based on ambient light and sends readings to the Gateway over wired UART. Confirm actual sensor availability before finalizing the BOM. |
-| Entrance and parking | One ultrasonic sensor at the entrance detects approach and triggers image capture. A second ultrasonic sensor inside checks bay occupancy. An IR obstacle sensor is planned for door-path obstruction detection (see status update). Occupancy is a separate measurement from doorway clearance. |
-| Camera and AI | OV2640 DVP camera on the ESP32-S3. Planned ESP-WHO pipeline detects a face, extracts an embedding, compares it with enrolled users, and gives the result to door control. No cloud inference. Plate recognition was superseded. Liveness detection is outside the current prototype scope. |
-| Door | Sideways sliding panel in upper and lower guides, with a 180° positional servo, crank and connecting rod. Current material choice is 2 mm Plaswood. Use hot glue and triangular offcut braces to support wall-to-base joints. Reinforce the linkage attachment and the servo mounting area as needed. |
-| Cloud | Proposed Vercel Web Dashboard shows readings, bay and door status, event history, and Open, Close and Stop controls. MQTT carries status and commands. The Backend receives timestamped parking events over HTTPS and stores them in Supabase. LINE Messaging API sends selected alerts. Camera streaming is undecided. |
+| Gateway | **Raspberry Pi 5**, Raspberry Pi OS 64-bit, Python. Receives node frames, runs Face Recognition on the webcam image, drives the door servo, reads the IR obstacle sensor, publishes MQTT, posts parking events, buffers in SQLite during outages, sends LINE alerts. Runs as a systemd service (`Restart=always`) |
+| Camera | USB webcam, 720p, OpenCV `cv2.VideoCapture` |
+| Face Recognition | OpenCV YuNet (detection) + SFace (embedding), local enrollment, cosine-similarity threshold. No cloud inference. Liveness detection out of scope |
+| Sensor Node | ESP32 DOIT DevKit, PlatformIO + Arduino. **Two HC-SR04 ultrasonics** (entrance approach, bay occupancy), DHT22 (or DHT11), LDR, ENS160 (spare sensor type), LED lighting (on when dark) |
+| Node ↔ Gateway link | Same binary frame as before (`shared/protocol/garage_protocol.h`: node ID, SEQ, CRC16, ACK/retry, dedupe). **Transport to the Pi is decision D1 in PLAN.md** (recommended: Wi-Fi UDP) |
+| Gateway sensors | Camera + IR obstacle sensor (door path / closing interlock). Optional limit/hall switch for door-closed feedback |
+| Door | Sliding panel in guides, 180° positional servo with crank + rod (SG90 first, MG996R if needed), 2 mm Plaswood. Servo on **its own 5 V supply**, ground shared with the Pi, never powered from the Pi's 5 V pin |
+| Cloud | MQTT over TLS (gateway) and WSS (browser) on one broker, using the existing contract in `docs/contract.json` / `docs/mqtt-schema.json`. Parking events: `POST /api/parking` → Supabase. Dashboard: React/Vite on Vercel. Alerts: LINE Messaging API |
 
-## Decisions and verification still needed
+## Main flow
 
-1. **Camera module and pins.** The DevKitC has GPIO headers, so a bare OV2640 ribbon needs a matching FPC breakout. Prefer a DVP module with a documented breakout, or a camera and adapter sold as a confirmed pair. Check the ribbon pin count, pitch, contact orientation, pinout, and required supply rails. The earlier Shopee listing was inaccessible. A 24-pin, 0.5 mm connector was only an example. Map camera signals alongside UART, ultrasonics, IR and servo before wiring. First capture a test image, then adapt ESP-WHO to the custom board. The official S3-EYE example is a reference. Compatibility with this DevKitC and camera combination has not been demonstrated.
-2. **Mechanism and power.** Start with an SG90 positional servo if the lightweight panel slides freely. MG996R is an option if measured force requires it. MG996SR specs were not confirmed. The Blender model assumes a 300 × 230 mm base, 2 mm panels and a 98 mm simulated door stroke. Verify physical clearance, force, usable servo sweep and crank dimensions before fabrication. For a portable demo, 5 V / 3 A total output from a power bank was discussed as a starting point for two boards plus SG90. Confirm combined output and test for resets and automatic cutoff. Feed servo power directly from its supply and share ground with the Gateway. Use an adapter for extended bench testing if available.
-3. **Door behavior.** Use Closed, Opening, Open, Closing and Fault states. Define how Stop and movement timeout act, how actual door state is measured, and what prevents closing on an obstruction. Confirm the closing condition before enabling automatic closing. An enrolled face is required for automatic opening. Manual dashboard commands need authorization and must honor local interlocks.
-4. **Communications.** Planned UART payload includes node ID, sequence number, readings and checksum, with ACK/retry. Define framing, duplicate handling, and timeouts. Gateway adds a timestamp and buffers readings and events during cloud outages, then forwards them on reconnect. Define MQTT topics, authentication and TLS, parking HTTPS endpoint, and LINE alert events. Keep credentials out of Git.
+1. Entrance ultrasonic (node) reports someone/a car approaching.
+2. Pi captures a webcam frame and runs Face Recognition (M4 closed loop).
+3. Enrolled face → door opens → event logged. Unknown face → door stays closed, LINE alert with photo; the owner can open from the dashboard (authenticated, still subject to local interlocks).
+4. Bay ultrasonic (node) detects occupancy change → Pi posts a parking event to Supabase.
+5. Door closes after a timeout only if the IR sensor shows the path is clear. No confirmation within the movement timeout → Fault + alert.
+6. LDR on the node turns the LED on when it is dark. Environmental readings go to the dashboard.
 
-## Course rubric
+## Door behaviour and safety (rule 4.3)
 
-The submitted proposal listed E1, E2, E3, E4 and E6. An earlier handoff targeted E1, E2, E4, E5 and E6. E7 is a strong candidate once Face Recognition runs on the MCU. Pick the final five based on working demos.
+- States: Closed, Opening, Open, Closing, Fault.
+- Safe stop: movement timeout, Stop command from the dashboard, IR obstruction interlock while closing.
+- Remote Open/Close needs dashboard authentication and is still checked against the local interlocks.
+- Reuse the logic of `gateway/src/door_controller.cpp` and its host tests when porting to Python.
 
-- **E1** FreeRTOS with at least three tasks, justified priorities and inter-task communication.
-- **E2** ISR with deferred processing. Candidates: IR obstacle sensor output, or ultrasonic Echo edge capture.
-- **E3** Sleep mode, measured current and estimated battery life.
-- **E4** Node-to-gateway ACK/retry and cloud outage buffering with replay.
-- **E5** Encrypted, authenticated cloud connection and secrets kept out of Git.
-- **E6** Demonstrated OTA firmware update. OTA was discussed for the DOIT DevKit using ArduinoOTA. The ESP-IDF Gateway needs its own OTA approach if selected.
-- **E7** On-device AI inference demonstrated on the MCU.
-- **E8** A driver written at register or bus level, or a mesh of at least three nodes. The basic point-to-point UART link does not count.
+## Pi 5 notes
+
+- `RPi.GPIO` and `pigpio` do not work on the Pi 5 (RP1 chip). Use `gpiozero` (with `lgpio`) for inputs.
+- Servo: hardware PWM on GPIO18 (enable the PWM overlay in `/boot/firmware/config.txt`; confirm the Pi 5 parameters) or a PCA9685 over I2C. Software PWM jitters.
+- 3.3 V logic only. Power the IR obstacle module at 3.3 V so its output is safe for the Pi.
+- Use the official 27 W USB-C supply and the Active Cooler (Face Recognition load). Plan for SD-card corruption on hard power loss.
+- Work headless over SSH (VS Code Remote-SSH). Secrets go in a git-ignored `.env` on the Pi.
+
+## Communications
+
+- Every frame and MQTT message carries the node/device ID (scalability) and a sequence number. Gateway ACKs every valid frame, drops duplicates, counts SEQ gaps as loss.
+- Scalability demo: a second node ID from another ESP32 or a laptop script sending frames as nodes 2 and 3.
+- Gateway timestamps data, buffers readings/events in SQLite while offline and replays on reconnect (E4).
+- MQTT topics and payloads: [integration-contract.md](integration-contract.md). Frame format: [protocol.md](protocol.md). Parking API: [parking-mvp.md](parking-mvp.md).
+
+## Rubric summary
+
+- M1 ≥5 sensor types (≥2 node, ≥2 gateway) · M2 actuator (servo) · M3 node → gateway link · M4 AI in a closed loop (face → door) · M5 cloud storage + dashboard · M6 notifications (LINE) · M7 safety · M8 public Git with commits from every member. Each missing item is −2.
+- Planned E items: E1 (node FreeRTOS), E2 (node ISR), E4 (ACK/retry + SQLite buffering), E5 (TLS + auth + no secrets), E6 (node OTA). Spare: E8. E7 only if the instructor accepts Face Recognition on a Pi.
+- Metrics (repeated, mean + min/max): end-to-end latency, node → gateway delivery rate, face recognition accuracy, uptime.
 
 ## Existing files
 
-- Smart_Garage_Proposal_TH (PDF in this project) is the submitted Thai proposal. It predates the 2 mm material, the removal and later return of IR, and the move to an obstacle sensor.
-- Smart_Garage_Architecture.drawio is the editable diagram. It still shows a provisional DOIT Gateway, IR trigger and AI TBD. Revise those blocks to the current design.
-- Smart_Garage.blend is the editable cutaway concept. Its timeline shows closed at frame 1, open at 52, and closed again at 113.
-- ioT Sensor List (27 Aug 2025).xlsx is the course lending inventory. Check live availability with the team or lab before treating a listed sensor as available.
-
-## Where to resume
-
-For the checkpoint (20 Nov): get UART between the two boards, parking event logging and a basic dashboard working first. For hardware, identify the exact OV2640 module and verify a camera-only capture on the owned ESP32-S3 before combining pins and firmware. In parallel, bench-test the sliding panel and servo. Then demonstrate local face enrollment and matching, and add MQTT control and LINE alerts. Treat each integration as pending until it has been demonstrated.
+- `docs/Smart_Garage_Proposal_TH.pdf`: submitted proposal (predates Supabase, ESP-NOW and the Pi).
+- `gateway/`, `camera-test/`: ESP32-S3 firmware and OV2640 test, kept as reference until the Pi gateway replaces them.
+- Smart_Garage_Architecture.drawio and Smart_Garage.blend (outside the repo): update the gateway block to the Pi 5.

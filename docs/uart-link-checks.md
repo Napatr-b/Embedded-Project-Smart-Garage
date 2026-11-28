@@ -1,5 +1,7 @@
 # Checking the Node ↔ Gateway UART link
 
+> **Note (28 Nov 2026):** the gateway is now a Raspberry Pi 5 with a USB webcam. This describes the previous ESP32-S3 design. Current design: [Smart_Garage_Handoff.md](Smart_Garage_Handoff.md).
+
 There are several ways to check the link. Each one tests a different part, so when the link fails, use them to narrow down **which board or which wire** is the problem.
 
 Wiring reminder: node GPIO17 (TX) → gateway GPIO18 (RX), node GPIO16 (RX) ← gateway GPIO17 (TX), **common GND**. Format: 115200 8N1. Frame format: [protocol.md](protocol.md).

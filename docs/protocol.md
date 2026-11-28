@@ -2,6 +2,8 @@
 
 ## Node -> Gateway (ESP-NOW by default, UART optional)
 
+> **28 Nov 2026:** the gateway is moving to a Raspberry Pi 5, which has no ESP-NOW. The frame format, ACK/retry and dedupe rules below stay the same; only the transport changes (decision D1 in [PLAN.md](PLAN.md), recommended: Wi-Fi UDP). Two ultrasonics on the node also need a sensor ID in the ULTRASONIC payload (planned change, not yet in `garage_protocol.h`).
+
 Defined in `shared/protocol/garage_protocol.h`. The same frame travels over either transport:
 
 | Transport | Switch | Notes |

@@ -1,5 +1,7 @@
 # Gateway Firmware สำหรับ PlatformIO
 
+> **หมายเหตุ (28 พ.ย. 2569):** Gateway เปลี่ยนเป็น Raspberry Pi 5 + USB webcam แล้ว เอกสารนี้อธิบายการออกแบบเดิมบน ESP32-S3 ดูการออกแบบปัจจุบันที่ [Smart_Garage_Handoff.md](../docs/Smart_Garage_Handoff.md)
+
 เปิดโฟลเดอร์นี้ใน VS Code อีกหน้าต่างจากเว็บ ติดตั้ง extension PlatformIO IDE ผู้เผยแพร่ PlatformIO จาก Marketplace แล้วรอ Core/tools ติดตั้งครบ อ่าน [คู่มือหลัก](../README.md) และ [เหตุผลเลือก framework](../docs/framework-decision.md) ก่อน upload
 
 ## Build โดยไม่ใช้บอร์ด

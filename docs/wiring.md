@@ -1,5 +1,7 @@
 # ผังการเชื่อมต่อ: ยังไม่กำหนด GPIO จริง
 
+> **หมายเหตุ (28 พ.ย. 2569):** Gateway เปลี่ยนเป็น Raspberry Pi 5 + USB webcam แล้ว เอกสารนี้อธิบายการออกแบบเดิมบน ESP32-S3 ดูการออกแบบปัจจุบันที่ [Smart_Garage_Handoff.md](Smart_Garage_Handoff.md)
+
 ไฟล์ค่าขาคือ `gateway/include/pins.h` ทั้งหมดเป็น -1 และ driver จริงยัง disabled การกรอกเลขขาอย่างเดียวไม่ได้เปิด actuator รอบนี้ไม่มี environment สำหรับ real hardware
 
 ```mermaid

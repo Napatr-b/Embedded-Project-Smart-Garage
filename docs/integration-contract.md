@@ -1,5 +1,7 @@
 # ร่างเสนอทีม: Smart Garage Integration Contract v1
 
+> **หมายเหตุ (28 พ.ย. 2569):** Gateway เปลี่ยนเป็น Raspberry Pi 5 ส่วน MQTT topics/payload ในเอกสารนี้ยังใช้ต่อ เพื่อให้ Dashboard ไม่ต้องแก้ ข้อความที่อ้างถึง ESP32-S3 ให้อ่านเป็น Gateway
+
 เอกสารนี้เป็น **ร่างเสนอทีม** ไม่ใช่ contract ที่กลุ่มอนุมัติแล้ว ใช้ร่างเดียวกันใน Web และ Gateway รอบนี้ยังไม่มี credentials / wiring / feedback ที่ยืนยันสำหรับอุปกรณ์จริง
 
 แทนร่าง v0.1 เดิม (ดูใน git history) การเพิ่ม envelope v1 เป็น breaking change: packet เก่าที่ไม่มี deviceId/schemaVersion จะถูกปฏิเสธ เพื่อไม่แสดงข้อมูลอุปกรณ์ผิดตัว

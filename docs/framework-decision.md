@@ -1,4 +1,6 @@
-﻿# เหตุผลเลือก PlatformIO / ESP-IDF และสถานะ ESP-WHO
+# เหตุผลเลือก PlatformIO / ESP-IDF และสถานะ ESP-WHO
+
+> **หมายเหตุ (28 พ.ย. 2569):** Gateway เปลี่ยนเป็น Raspberry Pi 5 + USB webcam แล้ว เอกสารนี้อธิบายการออกแบบเดิมบน ESP32-S3 ดูการออกแบบปัจจุบันที่ [Smart_Garage_Handoff.md](Smart_Garage_Handoff.md)
 
 ตรวจเอกสารทางการวันที่ 16 พฤศจิกายน 2569 ไม่ใช้คำว่า build ผ่านแทนทดสอบกับบอร์ดจริง
 
