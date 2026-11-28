@@ -36,7 +36,12 @@ export function createDemo(emit, { now = () => performance.now() } = {}) {
     if (alive && online && !frozen)
       emit({
         kind: 'telemetry',
-        payload: { ...data, timestamp: new Date().toISOString() },
+        // doorClosed mimics the hall sensor: true only when fully closed.
+        payload: {
+          ...data,
+          doorClosed: data.door === 'Closed',
+          timestamp: new Date().toISOString(),
+        },
       });
   }
   function status() {
@@ -162,14 +167,14 @@ export function createDemo(emit, { now = () => performance.now() } = {}) {
         event('FAULT', fault ? 'จำลองข้อผิดพลาดมอเตอร์' : 'รีเซ็ต fault จำลองแล้ว');
       }
       if (action === 'access') {
+        if (!data.occupied)
+          event('FACE_MATCHED', 'จำลอง: ใบหน้าตรงกับผู้ใช้ที่ลงทะเบียน');
         data.occupied = !data.occupied;
         data.distanceCm = data.occupied ? 46 : 180;
         push();
         event(
-          'ACCESS',
-          data.occupied
-            ? 'จำลองผู้มีสิทธิ์เข้าใช้งานและรถเข้าจอด (ไม่ได้เปิดกล้องจริง)'
-            : 'จำลองรถออกจากพื้นที่จอด',
+          'OCCUPANCY_CHANGED',
+          data.occupied ? 'จำลอง: รถเข้าจอด' : 'จำลอง: รถออกจากช่องจอด',
         );
       }
     },

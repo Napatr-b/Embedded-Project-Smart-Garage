@@ -84,16 +84,22 @@ export function useGarage(mode, reset) {
           return {
             ...s,
             data: p,
+            // Target position for the door drawing. Opening/Closing jump to the
+            // end position and the CSS transition animates the swing.
             doorPosition: Number.isFinite(p.doorPosition)
               ? p.doorPosition
-              : p.door === 'Open'
+              : ['Open', 'Opening'].includes(p.door)
                 ? 100
-                : p.door === 'Closed'
+                : ['Closed', 'Closing'].includes(p.door)
                   ? 0
                   : s.doorPosition,
             telemetryAt: t,
             receivedAt: Date.now(),
-            samples: !s.samples.length || t - Date.parse(s.samples.at(-1).timestamp) >= 3000 ? [...s.samples, p].slice(-40) : s.samples,
+            samples:
+              !s.samples.length ||
+              t - Date.parse(s.samples.at(-1).timestamp) >= 3000
+                ? [...s.samples, p].slice(-40)
+                : s.samples,
             pending: tracker.current.pending
               ? { ...tracker.current.pending }
               : null,
@@ -151,25 +157,6 @@ export function useGarage(mode, reset) {
       .catch(() => update((s) => ({ ...s, message: 'โหลดประวัติไม่สำเร็จ' })));
     const timer = setInterval(() => {
       setNow(Date.now());
-      // Estimate only from Gateway motion telemetry; never infer completion.
-      if (mode === 'mqtt')
-        update((s) => {
-          if (!canCommand(s)) return s;
-          const direction =
-            s.data.door === 'Opening' ? 1 : s.data.door === 'Closing' ? -1 : 0;
-          return direction
-            ? {
-                ...s,
-                doorPosition: Math.max(
-                  0,
-                  Math.min(
-                    100,
-                    (s.doorPosition ?? 0) + ((direction * 50) / 2800) * 100,
-                  ),
-                ),
-              }
-            : s;
-        });
       if (tracker.current.expire())
         update((s) =>
           addEvent(
@@ -185,7 +172,7 @@ export function useGarage(mode, reset) {
             },
           ),
         );
-    }, 50);
+    }, 1000); // freshness + command timeout only; the door animates with CSS
     return () => {
       active = false;
       clearInterval(timer);

@@ -121,13 +121,22 @@ test('MQTT config ต้อง WSS และ topic แยก ไม่ใส่ 
   );
 });
 test('local WS ต้องเปิด test flag ใน dev และห้ามใช้จาก HTTPS หรือเครื่องอื่น', () => {
-  const env = { DEV: true, VITE_LOCAL_TEST: 'true', VITE_DEVICE_ID: 'garage-01', VITE_MQTT_URL: 'ws://127.0.0.1:8083/mqtt' };
-  for (const k of ['TELEMETRY', 'STATUS', 'COMMAND', 'ACK', 'EVENT']) env[`VITE_MQTT_${k}_TOPIC`] = `draft/${k}`;
+  const env = {
+    DEV: true,
+    VITE_LOCAL_TEST: 'true',
+    VITE_DEVICE_ID: 'garage-01',
+    VITE_MQTT_URL: 'ws://127.0.0.1:8083/mqtt',
+  };
+  for (const k of ['TELEMETRY', 'STATUS', 'COMMAND', 'ACK', 'EVENT'])
+    env[`VITE_MQTT_${k}_TOPIC`] = `draft/${k}`;
   assert.equal(readConfig(env, 'http:').error, undefined);
   assert.ok(readConfig(env, 'https:').error);
   assert.ok(readConfig({ ...env, DEV: false }, 'http:').error);
   assert.ok(readConfig({ ...env, VITE_LOCAL_TEST: 'false' }, 'http:').error);
-  assert.ok(readConfig({ ...env, VITE_MQTT_URL: 'ws://example.invalid/mqtt' }, 'http:').error);
+  assert.ok(
+    readConfig({ ...env, VITE_MQTT_URL: 'ws://example.invalid/mqtt' }, 'http:')
+      .error,
+  );
 });
 
 test('demo เปิดแล้วเปลี่ยนสถานะ, หยุดยกเลิกการเคลื่อนและไม่กลับไป Open', async () => {
@@ -302,8 +311,25 @@ test('completed ack อย่างเดียวไม่ยืนยันต
   );
 });
 
-test('ไม่ถือว่ามุม servo หรือ door field ที่ไม่มี feedback เป็นตำแหน่งยืนยัน', () => {
-  const p = parsePayload(
+test('Closed ต้องยืนยันด้วย hall sensor ส่วน Open ใช้ตามที่ Gateway รายงาน', () => {
+  const closedNoHall = parsePayload(
+    'telemetry',
+    packet({
+      timestamp,
+      door: 'Closed',
+      doorClosed: false,
+      commandedServoAngle: 0,
+    }),
+  );
+  assert.equal(closedNoHall.door, null);
+  assert.equal(closedNoHall.commandedServoAngle, 0);
+  const closedHall = parsePayload(
+    'telemetry',
+    packet({ timestamp, door: 'Closed', doorClosed: true }),
+  );
+  assert.equal(closedHall.door, 'Closed');
+  assert.equal(closedHall.doorClosed, true);
+  const open = parsePayload(
     'telemetry',
     packet({
       timestamp,
@@ -312,10 +338,41 @@ test('ไม่ถือว่ามุม servo หรือ door field ที�
       commandedServoAngle: 90,
     }),
   );
-  assert.equal(p.door, null);
-  assert.equal(p.commandedServoAngle, 90);
+  assert.equal(open.door, 'Open');
   assert.throws(() =>
     parsePayload('command', packet({ ...f.command, timeSynced: false })),
+  );
+});
+
+test('คำสั่งปิดเสร็จเมื่อ hall sensor ยืนยัน, คำสั่งเปิดเสร็จเมื่อถึง Open', () => {
+  const close = new CommandTracker();
+  close.start('close', 0, 'c1');
+  close.ack({ commandId: 'c1', status: 'accepted' });
+  assert.equal(
+    close.state({ door: 'Closed', doorClosed: false, commandId: 'c1' }),
+    null,
+  );
+  assert.equal(
+    close.state({ door: 'Closed', doorClosed: true, commandId: 'c1' }),
+    'completed',
+  );
+  const open = new CommandTracker();
+  open.start('open', 0, 'o1');
+  open.ack({ commandId: 'o1', status: 'accepted' });
+  assert.equal(open.state({ door: 'Open', commandId: 'o1' }), 'completed');
+});
+
+test('event รับรูปเฉพาะ https', () => {
+  const base = { timestamp, type: 'FACE_UNKNOWN', message: 'unknown' };
+  assert.equal(
+    parsePayload('event', packet({ ...base, imageUrl: 'https://x.test/a.jpg' }))
+      .imageUrl,
+    'https://x.test/a.jpg',
+  );
+  assert.equal(
+    parsePayload('event', packet({ ...base, imageUrl: 'javascript:alert(1)' }))
+      .imageUrl,
+    undefined,
   );
 });
 

@@ -9,14 +9,14 @@ export const mockHistoryAdapter = {
         {
           id: 's1',
           timestamp: new Date(now - 120000).toISOString(),
-          type: 'ACCESS',
-          message: 'ตัวอย่าง: ยืนยันสิทธิ์บนบอร์ดสำเร็จ',
+          type: 'FACE_MATCHED',
+          message: 'ตัวอย่าง: ใบหน้าตรงกับผู้ใช้ที่ลงทะเบียน',
         },
         {
           id: 's2',
           timestamp: new Date(now - 60000).toISOString(),
-          type: 'DOOR',
-          message: 'ตัวอย่าง: ประตูปิดแล้ว',
+          type: 'DOOR_CLOSED',
+          message: 'ตัวอย่าง: Hall sensor ยืนยันประตูปิด',
         },
       ],
       samples: Array.from({ length: 20 }, (_, i) => ({
@@ -30,7 +30,7 @@ export const mockHistoryAdapter = {
 export const unconfiguredHistoryAdapter = {
   async load() {
     return {
-      source: 'แสดงข้อมูล MQTT ในรอบนี้',
+      source: 'เหตุการณ์จาก MQTT ตั้งแต่เปิดหน้านี้',
       events: [],
       samples: [],
     };

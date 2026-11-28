@@ -1,4 +1,16 @@
-﻿import { thaiTime } from './Common.jsx';
+import { thaiTime } from './Common.jsx';
+// Thai labels for known gateway event types; unknown types are shown as sent.
+const LABELS = {
+  FACE_MATCHED: 'ใบหน้าตรงกับผู้ใช้',
+  FACE_UNKNOWN: 'ใบหน้าไม่รู้จัก',
+  DOOR_OPENED: 'ประตูเปิด',
+  DOOR_CLOSED: 'ประตูปิด',
+  DOOR_LEFT_OPEN: 'ประตูเปิดค้าง',
+  FAULT: 'ขัดข้อง',
+  NODE_OFFLINE: 'Sensor Node ออฟไลน์',
+  OCCUPANCY_CHANGED: 'สถานะช่องจอดเปลี่ยน',
+  COMMAND_ACCEPTED: 'รับคำสั่ง',
+};
 export default function EventLog({ events, source }) {
   return (
     <section className="panel event-panel" id="events">
@@ -9,7 +21,7 @@ export default function EventLog({ events, source }) {
         </div>
         <span className="badge neutral">{events.length} รายการ</span>
       </div>
-      <p className="subtle">{source} • เก็บล่าสุด 100 รายการต่อรอบ</p>
+      <p className="subtle">{source}</p>
       <div className="table-wrap">
         <table>
           <thead>
@@ -24,9 +36,21 @@ export default function EventLog({ events, source }) {
               <tr key={e.id}>
                 <td className="nowrap">{thaiTime(e.timestamp)}</td>
                 <td>
-                  <span className="event-type">{e.type}</span>
+                  <span className="event-type" title={e.type}>
+                    {LABELS[e.type] || e.type}
+                  </span>
                 </td>
-                <td>{e.message}</td>
+                <td>
+                  {e.message}
+                  {e.imageUrl && (
+                    <>
+                      {' '}
+                      <a href={e.imageUrl} target="_blank" rel="noreferrer">
+                        ดูภาพ
+                      </a>
+                    </>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

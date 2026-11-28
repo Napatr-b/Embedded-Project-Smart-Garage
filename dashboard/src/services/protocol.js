@@ -85,8 +85,10 @@ export function parsePayload(kind, raw, expectedDeviceId) {
   if (kind === 'telemetry' && typeof p.simulatedHardware !== 'boolean')
     throw new Error('ต้องระบุ simulatedHardware');
   if (kind === 'telemetry') {
-    if (['Closed', 'Open'].includes(p.door) && p.positionConfirmed !== true)
-      p.door = null;
+    // The hall sensor only confirms "closed". Without it (or explicit position
+    // feedback) a reported Closed is not trusted. Open is shown as reported:
+    // it means the servo reached its open angle.
+    if (p.door === 'Closed' && !closedConfirmed(p)) p.door = null;
     if (p.door !== undefined && p.door !== null && !DOORS.includes(p.door))
       throw new Error('สถานะประตูไม่ถูกต้อง');
     for (const [k, min, max] of [
@@ -103,6 +105,7 @@ export function parsePayload(kind, raw, expectedDeviceId) {
     for (const k of [
       'occupied',
       'ledOn',
+      'doorClosed',
       'positionConfirmed',
       'actuatorEnabled',
     ])
@@ -129,6 +132,7 @@ export function parsePayload(kind, raw, expectedDeviceId) {
         'eco2Ppm',
         'occupied',
         'ledOn',
+        'doorClosed',
         'commandId',
       ].map((k) => [k, p[k] ?? null]),
     );
@@ -146,7 +150,15 @@ export function parsePayload(kind, raw, expectedDeviceId) {
     (typeof p.type !== 'string' || typeof p.message !== 'string')
   )
     throw new Error('event ไม่ถูกต้อง');
+  // Optional visitor photo: only https links are rendered.
+  if (kind === 'event' && p.imageUrl != null && !/^https:\/\//.test(p.imageUrl))
+    delete p.imageUrl;
   return p;
+}
+// Closed counts as confirmed when the hall sensor sees the magnet
+// (doorClosed) or the gateway sends explicit position feedback.
+export function closedConfirmed(p) {
+  return p.doorClosed === true || p.positionConfirmed === true;
 }
 export function acceptTelemetry(p, previous, now = Date.now()) {
   const t = Date.parse(p.timestamp),
@@ -197,12 +209,8 @@ export class CommandTracker {
     if (
       c &&
       p.commandId === c.commandId &&
-      ((c.action === 'open' &&
-        p.door === 'Open' &&
-        p.positionConfirmed === true) ||
-        (c.action === 'close' &&
-          p.door === 'Closed' &&
-          p.positionConfirmed === true) ||
+      ((c.action === 'open' && p.door === 'Open') ||
+        (c.action === 'close' && p.door === 'Closed' && closedConfirmed(p)) ||
         (c.action === 'stop' && ['Stopped', 'Closed', 'Open'].includes(p.door)))
     )
       this.pending.stateConfirmed = true;

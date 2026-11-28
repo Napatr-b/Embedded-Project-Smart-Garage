@@ -60,12 +60,12 @@ The current design is in [Smart_Garage_Handoff.md](Smart_Garage_Handoff.md). Thi
 - [ ] LINE Messaging API: unknown face (with photo URL, e.g. Supabase Storage), door fault, door left open, node offline
 
 ### Dashboard (see review below)
-- [ ] Merge the parking page into the main dashboard; one page
-- [ ] Remove or hide the demo simulator; live data by default
-- [ ] Update to the current design (flap door, hall sensor, Pi, no ESP-WHO/UART text), cut the disclaimer banners
-- [ ] Fix door feedback for hall-only confirmation
-- [ ] Stop re-rendering the whole page every 50 ms
-- [ ] Add face events / unknown-visitor photo to the event log
+- [x] Merge the parking page into the main dashboard; one page
+- [x] Live data by default; simulator only with `?mode=demo`
+- [x] Update to the current design (flap door, hall sensor, Pi, no ESP-WHO/UART text), cut the disclaimer banners
+- [x] Fix door feedback for hall-only confirmation (`doorClosed` in telemetry, see `docs/mqtt-schema.json`)
+- [x] Stop re-rendering the whole page every 50 ms (1 s clock, CSS door animation)
+- [x] Face events, entrance card and visitor photo link (`imageUrl` on events)
 - [ ] Login for remote control (D6)
 - [ ] Deploy to Vercel
 
@@ -96,6 +96,8 @@ The current design is in [Smart_Garage_Handoff.md](Smart_Garage_Handoff.md). Thi
 If the schedule slips, cut in this order: E6 OTA → ENS160 → dashboard polish. Never cut an M item.
 
 ## Dashboard review (28 Nov)
+
+Items 1–6 and 8 were fixed on 28 Nov; item 7 (login, D6) is still open.
 
 Size is reasonable (≈2,200 lines of app code, 3 runtime dependencies, 24 tests pass, build OK). The problems are structure and fit with the new design, not package bloat.
 

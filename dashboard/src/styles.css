@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   font-family: Tahoma, 'Segoe UI', sans-serif;
   color: #243b34;
   background: #f4f7f5;
@@ -12,14 +12,10 @@
 body {
   margin: 0;
 }
-button,
-select {
+button {
   font: inherit;
 }
-button,
-a,
-select,
-summary {
+button, a, summary {
   touch-action: manipulation;
 }
 button {
@@ -41,7 +37,6 @@ button:disabled {
 }
 button:focus-visible,
 a:focus-visible,
-select:focus-visible,
 summary:focus-visible {
   outline: 3px solid #b58b26;
   outline-offset: 4px;
@@ -131,14 +126,12 @@ p {
   padding: 20px;
   border-radius: 10px;
 }
-.side-project p {
-  font-size: 20px;
-  margin: 14px 0;
-  color: #f1f4e8;
-}
+
 .side-project small {
   color: #9eb9ac;
   line-height: 1.9;
+  display: block;
+  margin-top: 12px;
 }
 .side-footer {
   font-size: 11px;
@@ -200,21 +193,7 @@ h1 {
   color: #718178;
   font-size: 13px;
 }
-.mode-label {
-  font-size: 11px;
-  color: #657b6e;
-  display: grid;
-  gap: 7px;
-  min-width: 154px;
-}
-select {
-  background: white;
-  border: 1px solid #ccd9d0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  color: #214c3a;
-  font-weight: 600;
-}
+
 .mode-banner {
   border: 1px solid #d5e4d7;
   background: #eaf3e8;
@@ -231,16 +210,7 @@ select {
   color: #346746;
   display: block;
 }
-.mode-banner span {
-  font-size: 12px;
-  color: #566d59;
-  display: block;
-  margin-top: 5px;
-}
-.mode-banner.integration {
-  background: #fff3df;
-  border-color: #ead5b1;
-}
+
 .text-button {
   background: transparent;
   border: 0;
@@ -364,6 +334,7 @@ select {
   border-bottom: 0;
   background: #d4e2d8;
   overflow: hidden;
+  perspective: 420px;
 }
 .garage-dark {
   position: absolute;
@@ -377,16 +348,45 @@ select {
   letter-spacing: 2px;
   color: #8eaf9d;
 }
-.garage-shutter {
+
+.garage-flap {
+  /* Top-hinged door: rotateX around the top edge swings the bottom outward. */
   position: absolute;
   inset: 0;
+  transform-origin: top center;
+  transition: transform 2.5s ease-in-out;
   background: repeating-linear-gradient(
-    0deg,
+    90deg,
     #e5ece6 0,
-    #e5ece6 13px,
-    #c7d7cb 14px,
-    #c7d7cb 16px
+    #e5ece6 22px,
+    #c7d7cb 23px,
+    #c7d7cb 25px
   );
+  border-bottom: 3px solid #b5c9ba;
+}
+.door-caption span {
+  font-size: 11px;
+  color: #7c8d82;
+}
+.entrance-body {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding-top: 16px;
+}
+.entrance-body img {
+  width: 96px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 7px;
+  display: block;
+}
+.entrance-body p {
+  font-size: 13px;
+}
+.entrance-body small {
+  font-size: 11px;
+  color: #7c8b80;
 }
 .garage-ground {
   position: absolute;
@@ -406,10 +406,7 @@ select {
 .door-caption strong {
   font-size: 20px;
 }
-.door-caption span {
-  font-size: 11px;
-  color: #7c8d82;
-}
+
 .controls {
   display: grid;
   grid-template-columns: 1fr 1fr 0.8fr;
@@ -442,12 +439,7 @@ select {
   display: block;
   font-size: 10px;
 }
-.safety-note {
-  font-size: 10px;
-  color: #8a6b44;
-  border-top: 1px solid #edf0eb;
-  padding-top: 10px;
-}
+
 .parking-body {
   display: flex;
   gap: 22px;
@@ -488,37 +480,7 @@ select {
   color: #7c8b80;
   line-height: 1.7;
 }
-.sensor-tag {
-  font-size: 10px;
-  color: #708478;
-  background: #f1f5f1;
-  padding: 7px;
-  border-radius: 5px;
-}
-.air-values {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin: 20px 0 12px;
-}
-.air-values > div + div {
-  border-left: 1px solid #e8ede7;
-  padding-left: 18px;
-}
-.air-values small {
-  font-size: 11px;
-  color: #63786a;
-  display: block;
-}
-.air-values small span {
-  font-size: 9px;
-}
-.air-values strong {
-  font-size: 25px;
-  display: block;
-  margin-top: 6px;
-  overflow-wrap: anywhere;
-}
+
 .subtle {
   color: #728176;
   font-size: 11px;
@@ -526,7 +488,7 @@ select {
 }
 .metrics {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 16px;
   margin: 20px 0;
 }
@@ -822,12 +784,8 @@ td {
     border-top: 1px solid #edf0eb;
     padding-top: 12px;
   }
-  .air-values > div + div {
-    padding-left: 8px;
-  }
-  .air-values strong {
-    font-size: 20px;
-  }
+  
+  
   .metrics {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -860,22 +818,13 @@ td {
   h1 {
     font-size: 25px;
   }
-  .mode-label {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-top: 18px;
-  }
-  .mode-label select {
-    min-width: 160px;
-  }
+  
+  
   .mode-banner {
     padding: 13px;
     align-items: flex-start;
   }
-  .mode-banner span {
-    font-size: 10px;
-  }
+  
   .mode-banner strong {
     font-size: 12px;
   }
@@ -932,12 +881,8 @@ td {
   .page-footer span {
     display: block;
   }
-  .air-values strong {
-    font-size: 25px;
-  }
-  .air-values > div + div {
-    padding-left: 18px;
-  }
+  
+  
   .controls button {
     padding: 12px 7px;
   }
@@ -951,7 +896,7 @@ td {
     transition: none !important;
   }
 }
-/* ป้ายโหมดคงอยู่ขณะเลื่อน เพื่อไม่ให้ข้อมูลจำลองสับสนกับอุปกรณ์จริง */
+/* Demo banner stays visible while scrolling so simulated data is never mistaken for real data */
 .mode-banner {
   position: sticky;
   top: 0;

@@ -1,6 +1,6 @@
-﻿# Smart Garage · ตั้งค่าช่องจอดรถ
+# Smart Garage · ตั้งค่าช่องจอดรถ
 
-Ultrasonic บน Sensor Node ส่งระยะผ่าน UART ให้ ESP32 Gateway เมื่อสถานะเปลี่ยน Gateway ส่งเหตุการณ์ไปที่ `POST /api/parking` ผ่าน HTTPS เพื่อบันทึกลง Supabase PostgreSQL แม้ไม่มีใครเปิด Dashboard หน้าเว็บอ่าน `GET /api/parking` ทุก 5 วินาทีและแสดงเวลาไทย เมนู **แดชบอร์ด MQTT** เปิดหน้า telemetry และคำสั่งประตูเดิม
+Ultrasonic บน Sensor Node ส่งระยะผ่าน UART ให้ ESP32 Gateway เมื่อสถานะเปลี่ยน Gateway ส่งเหตุการณ์ไปที่ `POST /api/parking` ผ่าน HTTPS เพื่อบันทึกลง Supabase PostgreSQL แม้ไม่มีใครเปิด Dashboard Dashboard อ่าน `GET /api/parking` ทุก 5 วินาทีและแสดงในการ์ดพื้นที่จอดรถพร้อมเวลาไทย
 
 ## สร้าง Supabase project และใช้ migration
 

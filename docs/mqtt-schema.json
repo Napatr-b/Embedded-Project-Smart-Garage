@@ -67,7 +67,8 @@
                 "Closing",
                 "Fault",
                 null
-              ]
+              ],
+              "description": "Open = servo reached its open angle (not sensor-confirmed). Closed needs doorClosed=true."
             },
             "temperature": {
               "type": [
@@ -150,6 +151,13 @@
             },
             "actuatorEnabled": {
               "type": "boolean"
+            },
+            "doorClosed": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Hall effect sensor: true when the door is fully closed. door=Closed is only trusted when this (or positionConfirmed) is true."
             }
           }
         }
@@ -286,10 +294,16 @@
               "const": true
             },
             "type": {
-              "type": "string"
+              "type": "string",
+              "description": "Known types: FACE_MATCHED, FACE_UNKNOWN, DOOR_OPENED, DOOR_CLOSED, DOOR_LEFT_OPEN, FAULT, NODE_OFFLINE, OCCUPANCY_CHANGED, COMMAND_ACCEPTED"
             },
             "message": {
               "type": "string"
+            },
+            "imageUrl": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "Optional visitor photo (e.g. Supabase Storage URL)"
             }
           }
         }

@@ -1,9 +1,11 @@
 ﻿import { useState } from 'react';
 import { useGarage } from './useGarage.js';
+import { useParking } from './useParking.js';
 import { canCommand, fresh } from './services/protocol.js';
 import { Badge, Metric, thaiTime, value } from './components/Common.jsx';
 import Trend from './components/Trend.jsx';
 import EventLog from './components/EventLog.jsx';
+
 const doors = {
   Closed: 'ปิดแล้ว',
   Opening: 'กำลังเปิด',
@@ -13,27 +15,55 @@ const doors = {
   Fault: 'ขัดข้อง',
   Unknown: 'ยังไม่ทราบสถานะ',
 };
+const brokerLabels = {
+  connected: 'เชื่อมต่อแล้ว',
+  connecting: 'กำลังเชื่อมต่อ',
+  reconnecting: 'กำลังเชื่อมต่อใหม่',
+  disconnected: 'ไม่ได้เชื่อมต่อ',
+  unconfigured: 'ยังไม่ตั้งค่า',
+  error: 'เชื่อมต่อผิดพลาด',
+};
+const FACE_EVENTS = ['FACE_MATCHED', 'FACE_UNKNOWN'];
+// Open angle of the drawn flap. The real door swings outward from a servo at the top.
+const FLAP_OPEN_DEG = 70;
+
+// Live MQTT data by default. The simulator runs only with ?mode=demo.
+const isDemo =
+  new URLSearchParams(window.location.search).get('mode') === 'demo';
+
 export default function App() {
-  const [mode, setMode] = useState(() =>
-      new URLSearchParams(window.location.search).get('mode') === 'mqtt'
-        ? 'mqtt'
-        : 'demo',
-    ),
-    [reset, setReset] = useState(0),
+  const [reset, setReset] = useState(0),
     [offline, setOffline] = useState(false),
     [paused, setPaused] = useState(false);
-  const { state: s, now, command, simulate } = useGarage(mode, reset);
+  const {
+    state: s,
+    now,
+    command,
+    simulate,
+  } = useGarage(isDemo ? 'demo' : 'mqtt', reset);
+  const parking = useParking(!isDemo);
   const d = s.data,
     door = d.door || 'Unknown',
     ready = canCommand(s, now),
     stale = !fresh(s.telemetryAt, now),
-    gateway = s.online && fresh(s.statusAt, now),
-    isDemo = mode === 'demo';
+    gateway = s.online && fresh(s.statusAt, now);
+
+  // Parking: the backend's latest stored event wins; fall back to live MQTT.
+  const stored = parking.data?.state;
+  const occupied =
+    stored === 'OCCUPIED'
+      ? true
+      : stored === 'VACANT'
+        ? false
+        : (d.occupied ?? null);
+  const lastFace = s.events.find((e) => FACE_EVENTS.includes(e.type));
+
   function resetDemo() {
     setOffline(false);
     setPaused(false);
     setReset((n) => n + 1);
   }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -54,15 +84,10 @@ export default function App() {
         </a>
         <div className="side-project">
           <span className="eyebrow">PROJECT 2026</span>
-          <p>
-            เชื่อมโลกจริง
-            <br />
-            กับระบบอัจฉริยะ
-          </p>
           <small>
-            Sensor Node → UART
-            <br />
-            Gateway → MQTT → Web
+            Sensor Node (ESP32)
+            <br />→ Raspberry Pi Gateway
+            <br />→ MQTT / Supabase → Web
           </small>
         </div>
         <div className="side-footer">
@@ -83,94 +108,50 @@ export default function App() {
             <div>
               <div className="eyebrow">GARAGE OVERVIEW</div>
               <h1>
-                Dash Board<span className="heading-dot">.</span>
+                Dashboard<span className="heading-dot">.</span>
               </h1>
-              <p>ติดตามสภาพแวดล้อมและควบคุมโรงจอดรถของคุณ</p>
+              <p>สถานะโรงจอดรถ ประตู และสภาพแวดล้อมแบบเรียลไทม์</p>
             </div>
-            <label className="mode-label">
-              โหมดการทำงาน
-              <select
-                value={mode}
-                onChange={(e) => {
-                  setMode(e.target.value);
-                  setOffline(false);
-                  setPaused(false);
-                }}
-              >
-                <option value="demo">Demo Mode</option>
-                <option value="mqtt">MQTT Mode</option>
-              </select>
-            </label>
           </div>
-          <div className={`mode-banner ${isDemo ? 'demo' : 'integration'}`}>
-            <div>
-              <strong>
-                {isDemo
-                  ? '◈ ข้อมูลจำลอง • Demo Mode'
-                  : d.simulatedHardware
-                    ? gateway && !stale
-                      ? '◈ เชื่อมบอร์ดจริง / จำลองการเคลื่อนประตู'
-                      : '◈ ข้อมูลจำลองจากบอร์ดครั้งล่าสุด / ยังไม่ยืนยันการเชื่อมต่อ'
-                    : '◇ MQTT Mode • โครงสำหรับ integration'}
-              </strong>
-              <span>
-                {isDemo
-                  ? 'ทดลองได้ทุกฟังก์ชัน โดยไม่ต้องเชื่อมต่ออุปกรณ์หรือบัญชีภายนอก'
-                  : d.simulatedHardware
-                    ? 'Actuator ปิด • ค่าเซนเซอร์และตำแหน่งประตูเป็นข้อมูลจำลองจากเฟิร์มแวร์ ไม่ใช่ค่าที่วัดจากอุปกรณ์จริง'
-                    : 'ต้องตกลง authentication และสิทธิ์ topic กับทีมก่อนใช้ควบคุมจริง'}
-              </span>
-            </div>
-            {isDemo && (
+          {isDemo && (
+            <div className="mode-banner demo">
+              <strong>◈ Demo Mode • ข้อมูลจำลอง ไม่ได้เชื่อมต่ออุปกรณ์จริง</strong>
               <button className="text-button" onClick={resetDemo}>
                 ↻ รีเซ็ตเดโม
               </button>
-            )}
-          </div>
+            </div>
+          )}
           {!isDemo && import.meta.env.VITE_LOCAL_TEST === 'true' && (
             <p className="alert">
-              LOCAL TEST • MQTT/WS ไม่เข้ารหัส ใช้เฉพาะเครือข่ายทดสอบ •
-              บัญชีเว็บมองเห็นได้ใน browser • actuator ต้องปิดอยู่
+              LOCAL TEST • MQTT ไม่เข้ารหัส ใช้เฉพาะเครือข่ายทดสอบ
             </p>
           )}
           <section className="connection-strip" aria-label="สถานะการเชื่อมต่อ">
             <div>
-              <small>MQTT BROKER {isDemo ? '(จำลอง)' : ''}</small>
+              <small>MQTT BROKER</small>
               <Badge tone={s.broker === 'connected' ? 'good' : 'warn'}>
-                {{
-                  connected: 'เชื่อมต่อแล้ว',
-                  connecting: 'กำลังเชื่อมต่อ',
-                  reconnecting: 'กำลังเชื่อมต่อใหม่',
-                  disconnected: 'ไม่ได้เชื่อมต่อ',
-                  unconfigured: 'ยังไม่ตั้งค่า',
-                  error: 'เชื่อมต่อผิดพลาด',
-                }[s.broker] || s.broker}
+                {brokerLabels[s.broker] || s.broker}
               </Badge>
             </div>
             <div>
-              <small>GATEWAY {isDemo ? '(จำลอง)' : d.deviceId || ''}</small>
+              <small>GATEWAY {d.deviceId || ''}</small>
               <Badge tone={gateway ? 'good' : 'warn'}>
-                {gateway
-                  ? 'ออนไลน์'
-                  : s.statusAt
-                    ? 'ออฟไลน์ / heartbeat เก่า'
-                    : 'ยังไม่ทราบ'}
+                {gateway ? 'ออนไลน์' : s.statusAt ? 'ออฟไลน์' : 'ยังไม่ทราบ'}
               </Badge>
             </div>
             <div className="last-seen">
-              <small>รับ TELEMETRY ล่าสุด • ASIA/BANGKOK</small>
+              <small>ข้อมูลล่าสุด</small>
               <span>
                 {thaiTime(s.receivedAt, true)}{' '}
                 <Badge tone={stale ? 'warn' : 'good'}>
-                  {stale ? 'ไม่มีข้อมูลใหม่ / ข้อมูลเก่า' : 'ข้อมูลล่าสุด'}
+                  {stale ? 'ข้อมูลเก่า' : 'ล่าสุด'}
                 </Badge>
               </span>
             </div>
           </section>
           {!ready && (
             <p className="alert" role="status">
-              ส่งคำสั่งไม่ได้: ต้องเชื่อม Broker และได้รับ heartbeat / telemetry ใหม่ภายใน
-              15 วินาที ค่าที่เห็นอาจเป็นค่าล่าสุดก่อนขาดการเชื่อมต่อ
+              ยังส่งคำสั่งไม่ได้: ต้องเชื่อม Broker และได้รับข้อมูลจาก Gateway ภายใน 15 วินาที
             </p>
           )}
           <div className="primary-grid">
@@ -199,34 +180,30 @@ export default function App() {
                     <span>SMART GARAGE</span>
                   </div>
                   <div
-                    className="garage-shutter"
+                    className="garage-flap"
                     style={{
-                      transform: `translateY(-${s.doorPosition ?? 0}%)`,
+                      transform: `rotateX(${((s.doorPosition ?? 0) / 100) * FLAP_OPEN_DEG}deg)`,
                     }}
                   />
                 </div>
                 <div className="garage-ground" />
               </div>
               <div className="door-caption">
-                <strong>
-                  {doors[door]} · {Math.round(s.doorPosition ?? 0)}%
-                </strong>
+                <strong>{doors[door]}</strong>
                 <span>
-                  {isDemo || d.simulatedHardware
-                    ? 'ตำแหน่งยืนยันเฉพาะโลกจำลอง'
-                    : d.positionConfirmed
-                      ? 'ตำแหน่งยืนยันจาก feedback ของ Gateway'
-                      : 'แอนิเมชันเป็นค่าประมาณ • ยังไม่มี feedback ตำแหน่งจริง'}
+                  Hall sensor:{' '}
+                  {d.doorClosed == null
+                    ? 'ไม่มีข้อมูล'
+                    : d.doorClosed
+                      ? 'ประตูปิดสนิท'
+                      : 'ประตูไม่ได้ปิด'}
                 </span>
               </div>
               <div className="controls">
                 <button
                   className="primary"
                   disabled={
-                    !ready ||
-                    door === 'Fault' ||
-                    door === 'Unknown' ||
-                    door === 'Open'
+                    !ready || ['Fault', 'Unknown', 'Open'].includes(door)
                   }
                   onClick={() => command('open')}
                 >
@@ -235,10 +212,7 @@ export default function App() {
                 <button
                   className="secondary"
                   disabled={
-                    !ready ||
-                    door === 'Fault' ||
-                    door === 'Unknown' ||
-                    door === 'Closed'
+                    !ready || ['Fault', 'Unknown', 'Closed'].includes(door)
                   }
                   onClick={() => command('close')}
                 >
@@ -255,14 +229,8 @@ export default function App() {
               <div className="command-message" role="status" aria-live="polite">
                 {s.pending
                   ? `กำลังรอยืนยัน ${s.pending.action}${s.pending.accepted ? ' • Gateway รับคำสั่งแล้ว' : ''}`
-                  : s.message || 'พร้อมรับคำสั่ง • ไม่มีการปิดประตูอัตโนมัติ'}
-                {s.pending && <code>commandId: {s.pending.commandId}</code>}
+                  : s.message || 'พร้อมรับคำสั่ง'}
               </div>
-              <p className="safety-note">
-                ปุ่มหยุดบนเว็บไม่ทดแทนปุ่มหยุดฮาร์ดแวร์
-                <br />
-                พื้นที่จอดว่างไม่ได้ยืนยันว่าทางเลื่อนประตูปลอดภัย
-              </p>
             </section>
             <div className="right-column">
               <section className="panel parking-panel">
@@ -273,26 +241,18 @@ export default function App() {
                   </div>
                   <Badge
                     tone={
-                      d.occupied == null
-                        ? 'neutral'
-                        : d.occupied
-                          ? 'warn'
-                          : 'good'
+                      occupied == null ? 'neutral' : occupied ? 'warn' : 'good'
                     }
                   >
-                    {d.occupied == null
-                      ? 'ไม่มีข้อมูล'
-                      : d.occupied
-                        ? 'มีรถจอด'
-                        : 'ว่าง'}
+                    {occupied == null ? 'ไม่มีข้อมูล' : occupied ? 'มีรถจอด' : 'ว่าง'}
                   </Badge>
                 </div>
                 <div className="parking-body">
                   <div
-                    className={`parking-space ${d.occupied ? 'occupied' : ''}`}
+                    className={`parking-space ${occupied ? 'occupied' : ''}`}
                     aria-hidden="true"
                   >
-                    {d.occupied ? '▰' : 'P'}
+                    {occupied ? '▰' : 'P'}
                   </div>
                   <div>
                     <div className="distance">
@@ -300,41 +260,54 @@ export default function App() {
                       <small>{d.distanceCm == null ? '' : 'ซม.'}</small>
                     </div>
                     <p>ระยะจาก Ultrasonic</p>
-                    <small>ใช้ตรวจพื้นที่จอด • ไม่ใช่เซนเซอร์ยืนยันทางประตู</small>
+                    {parking.data?.occurred_at && (
+                      <small>
+                        บันทึกล่าสุด {thaiTime(parking.data.occurred_at)}
+                      </small>
+                    )}
+                    {!isDemo && parking.failed && (
+                      <small>โหลดประวัติจอดรถไม่สำเร็จ</small>
+                    )}
                   </div>
                 </div>
               </section>
-              <section className="panel air-panel">
+              <section className="panel entrance-panel">
                 <div className="section-head">
                   <div>
-                    <span className="eyebrow">AIR QUALITY · ENS160</span>
-                    <h2>คุณภาพอากาศ</h2>
+                    <span className="eyebrow">ENTRANCE · FACE RECOGNITION</span>
+                    <h2>ผู้มาที่ประตู</h2>
                   </div>
-                  <span className="sensor-tag">ENS160</span>
+                  {lastFace && (
+                    <Badge
+                      tone={
+                        lastFace.type === 'FACE_MATCHED' ? 'good' : 'danger'
+                      }
+                    >
+                      {lastFace.type === 'FACE_MATCHED'
+                        ? 'ผู้ใช้ที่ลงทะเบียน'
+                        : 'ไม่รู้จัก'}
+                    </Badge>
+                  )}
                 </div>
-                <div className="air-values">
-                  <div>
-                    <small>
-                      AQI <span>(1–5)</span>
-                    </small>
-                    <strong>{value(d.aqi)}</strong>
+                {lastFace ? (
+                  <div className="entrance-body">
+                    {lastFace.imageUrl && (
+                      <a
+                        href={lastFace.imageUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <img src={lastFace.imageUrl} alt="ภาพผู้มาที่ประตู" />
+                      </a>
+                    )}
+                    <div>
+                      <p>{lastFace.message}</p>
+                      <small>{thaiTime(lastFace.timestamp)}</small>
+                    </div>
                   </div>
-                  <div>
-                    <small>
-                      TVOC <span>ppb</span>
-                    </small>
-                    <strong>{value(d.tvocPpb)}</strong>
-                  </div>
-                  <div>
-                    <small>
-                      eCO2 <span>ppm</span>
-                    </small>
-                    <strong>{value(d.eco2Ppm)}</strong>
-                  </div>
-                </div>
-                <p className="subtle">
-                  eCO2 เป็นค่าประมาณเทียบเท่า ไม่ใช่การวัด CO2 โดยตรง
-                </p>
+                ) : (
+                  <p className="subtle">ยังไม่มีผู้มาที่ประตูในรอบนี้</p>
+                )}
               </section>
             </div>
           </div>
@@ -343,29 +316,36 @@ export default function App() {
               label="อุณหภูมิ"
               number={value(d.temperature, 1)}
               unit="°C"
-              note="DHT22 • Temperature"
+              note="DHT"
               icon="♨"
             />
             <Metric
-              label="ความชื้นสัมพัทธ์"
+              label="ความชื้น"
               number={value(d.humidity, 1)}
               unit="%RH"
-              note="DHT22 • Humidity"
+              note="DHT"
               icon="◉"
             />
             <Metric
               label="ระดับแสง"
               number={value(d.ldrRaw)}
               unit="raw"
-              note="LDR • ค่าดิบ ยังไม่ calibration"
+              note="LDR"
               icon="☼"
             />
             <Metric
               label="ไฟส่องสว่าง"
               number={d.ledOn == null ? 'ไม่มีข้อมูล' : d.ledOn ? 'เปิด' : 'ปิด'}
               unit=""
-              note="LED • ควบคุมแสงที่ Sensor Node"
+              note="LED เปิดเมื่อมืด"
               icon="✧"
+            />
+            <Metric
+              label="คุณภาพอากาศ"
+              number={value(d.aqi)}
+              unit="AQI"
+              note={`ENS160 • eCO2 ${value(d.eco2Ppm)} ppm`}
+              icon="≋"
             />
           </section>
           <Trend samples={s.samples} />
@@ -374,7 +354,6 @@ export default function App() {
               <div>
                 <span className="eyebrow">DEMO LAB</span>
                 <h2>ทดลองสถานการณ์</h2>
-                <p>ใช้เครื่องมือเหล่านี้ระหว่างสาธิตโครงงาน</p>
               </div>
               <div className="tool-buttons">
                 <button
@@ -409,7 +388,7 @@ export default function App() {
             <span>
               Smart Garage <b>·</b> Embedded System 2026
             </span>
-            <span>Face Recognition: ESP-WHO บนบอร์ด • ยังไม่มีระบบภาพกล้อง</span>
+            <span>Face Recognition บน Raspberry Pi Gateway</span>
           </footer>
         </main>
       </div>
