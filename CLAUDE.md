@@ -1,6 +1,6 @@
 # Smart Garage — CEDT Embedded Systems Final Project 2026
 
-Team project (Patr, Thanamas, bomxcopy). Miniature tabletop smart garage: a sliding door opens for an enrolled face, the system shows whether the bay is occupied, turns on lighting in the dark, logs readings and events to the cloud, and supports remote status, control and alerts.
+Team project (Patr, Thanamas, bomxcopy). Miniature tabletop smart garage: a top-hinged door swings open for an enrolled face, the system shows whether the bay is occupied, turns on lighting in the dark, logs readings and events to the cloud, and supports remote status, control and alerts.
 
 **Read first:** `docs/Smart_Garage_Handoff.md` (current design, source of truth) and `docs/PLAN.md` (remaining work, open decisions, schedule). Where older files disagree with the handoff, the handoff wins.
 
@@ -15,10 +15,10 @@ Team project (Patr, Thanamas, bomxcopy). Miniature tabletop smart garage: a slid
 
 | Part | Board / parts |
 |---|---|
-| Gateway | Raspberry Pi 5, Python. USB webcam (Face Recognition), IR obstacle sensor, door servo, Wi-Fi → cloud |
-| Sensor Node | ESP32 DOIT DevKit, PlatformIO + Arduino. 2× HC-SR04 (entrance, bay occupancy), DHT22/DHT11, LDR, ENS160, LED |
+| Gateway | Raspberry Pi 5, Python. USB webcam (Face Recognition), hall effect sensor (door closed), door servo, Wi-Fi → cloud |
+| Sensor Node | ESP32 DOIT DevKit, PlatformIO + Arduino. 1× HC-SR04 (car in the bay or not), DHT22/DHT11, LDR, ENS160, LED |
 | Link | Shared frame format in `shared/protocol/garage_protocol.h`. Transport to the Pi still to be decided (PLAN.md D1) |
-| Door | Sliding panel, 180° positional servo via crank + rod, servo on its own 5 V supply with shared ground |
+| Door | Top-hinged flap (like a trapdoor): a servo mounted at the top swings the door outward to open. No rails. Servo on its own 5 V supply with shared ground |
 
 The ESP32-S3 firmware in `gateway/` and `camera-test/` is the previous gateway, kept as a reference for porting (door state machine, command guard, MQTT contract).
 
@@ -26,7 +26,7 @@ The ESP32-S3 firmware in `gateway/` and `camera-test/` is the previous gateway, 
 
 - **Never commit secrets** (Wi-Fi passwords, API keys, MQTT credentials, LINE tokens, device tokens, Supabase secret keys). Use git-ignored files (`.env`, `config.local.h`) and commit `*.example` templates. This is also rubric E5.
 - Every frame/MQTT message carries a node or device ID and a sequence number. Frames have a CRC with ACK/retry (E4).
-- Moving parts need a safe stop: movement timeout + Stop command + obstruction interlock. Door states: Closed, Opening, Open, Closing, Fault. Dashboard commands still pass local interlocks.
+- Moving parts need a safe stop: movement timeout + Stop command + hall sensor confirmation + a check that nobody is in the doorway before closing. Door states: Closed, Opening, Open, Closing, Fault. Dashboard commands still pass local interlocks.
 - The gateway buffers readings and events while the cloud is unreachable and replays them on reconnect (E4).
 - Treat every integration as unverified until it has been demonstrated on hardware; record results in `docs/test-plan.md`.
 

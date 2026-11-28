@@ -2,7 +2,7 @@
 
 ## Node -> Gateway (ESP-NOW by default, UART optional)
 
-> **28 Nov 2026:** the gateway is moving to a Raspberry Pi 5, which has no ESP-NOW. The frame format, ACK/retry and dedupe rules below stay the same; only the transport changes (decision D1 in [PLAN.md](PLAN.md), recommended: Wi-Fi UDP). Two ultrasonics on the node also need a sensor ID in the ULTRASONIC payload (planned change, not yet in `garage_protocol.h`).
+> **28 Nov 2026:** the gateway is moving to a Raspberry Pi 5, which has no ESP-NOW. The frame format, ACK/retry and dedupe rules below stay the same; only the transport changes (decision D1 in [PLAN.md](PLAN.md), recommended: Wi-Fi UDP).
 
 Defined in `shared/protocol/garage_protocol.h`. The same frame travels over either transport:
 
@@ -80,7 +80,7 @@ Delivery rate (node `delivered a/b`, gateway `delivery=`) is the packet delivery
 | Topic | Direction | Payload |
 |---|---|---|
 | `garage/<gw>/node/<id>/readings` | gw -> cloud | JSON readings + ts + seq |
-| `garage/<gw>/status` | gw -> cloud | door state, bay occupied, IR obstacle, online (retained) |
+| `garage/<gw>/status` | gw -> cloud | door state, bay occupied, door closed (hall), online (retained) |
 | `garage/<gw>/events` | gw -> cloud | door opened/closed, face matched/rejected, fault |
 | `garage/<gw>/door/cmd` | cloud -> gw | `open` / `close` / `stop` |
 
@@ -88,4 +88,4 @@ Delivery rate (node `delivered a/b`, gateway `delivery=`) is the packet delivery
 Gateway ส่ง `POST /api/parking` ผ่าน HTTPS ไปยัง Backend ที่บันทึกลง Supabase ดู [สัญญา API และการตั้งค่า](parking-mvp.md)
 
 ### LINE alerts (draft)
-Door fault/timeout, unknown face at entrance, obstacle blocking close, node offline.
+Door fault/timeout, unknown face at the entrance, door left open, node offline.

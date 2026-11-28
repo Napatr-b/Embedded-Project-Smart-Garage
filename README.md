@@ -1,6 +1,6 @@
 # Smart Garage: CEDT Embedded Systems Final Project 2026
 
-Miniature smart garage: a sliding door that opens for enrolled faces (Face Recognition on a Raspberry Pi 5 gateway with a USB webcam), bay occupancy sensing, automatic lighting, environmental logging to the cloud, a web dashboard and LINE alerts.
+Miniature smart garage: a top-hinged door that swings open for enrolled faces (Face Recognition on a Raspberry Pi 5 gateway with a USB webcam), bay occupancy sensing, automatic lighting, environmental logging to the cloud, a web dashboard and LINE alerts.
 
 Current design: [docs/Smart_Garage_Handoff.md](docs/Smart_Garage_Handoff.md) · Plan and schedule: [docs/PLAN.md](docs/PLAN.md)
 
@@ -34,11 +34,11 @@ docs/           Design handoff, proposal, protocol, pin map, test plan
 
 ## Team
 
-| Member | GitHub | Focus (proposed, see docs/PLAN.md) |
-|---|---|---|
-| Patr | Napatr-b | Raspberry Pi gateway, Face Recognition, door control |
-| Thanamas | Thanamas09 | Cloud, MQTT, Supabase, dashboard, LINE |
-| bomxcopy | bomxcopy | Sensor Node firmware (sensors, FreeRTOS, ISR, OTA) |
+| Member | GitHub |
+|---|---|
+| Patr | Napatr-b |
+| Thanamas | Thanamas09 |
+| bomxcopy | bomxcopy |
 
 ## Credits and AI tool declaration
 

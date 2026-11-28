@@ -4,7 +4,7 @@ Source of truth for the current design (updated 28 Nov 2026). Where older files 
 
 ## Goal
 
-A tabletop garage that opens a sliding door for an enrolled face, shows whether the bay is occupied, turns on lighting in the dark, logs environmental readings and door/parking events to the cloud, and supports remote status, control and alerts.
+A tabletop garage that opens its top-hinged door for an enrolled face, shows whether the bay is occupied, turns on lighting in the dark, logs environmental readings and door/parking events to the cloud, and supports remote status, control and alerts.
 
 ## Change history
 
@@ -16,6 +16,8 @@ A tabletop garage that opens a sliding door for an enrolled face, shows whether 
 | 18 Nov | Ultrasonic moved to the Sensor Node | Bring-up; kept as the design |
 | 23 Nov | OV2640 camera test on the ESP32-S3 | Camera did not work |
 | 28 Nov | **Gateway: ESP32-S3 → Raspberry Pi 5 + USB webcam** | Camera failure; Face Recognition is much easier in Python/OpenCV (course FAQ #1 allows a Pi gateway) |
+| 28 Nov | **Door: sliding panel → top-hinged flap** swung outward by a servo at the top | No rails or crank to build |
+| 28 Nov | **IR obstacle sensor → hall effect sensor** (door closed); one ultrasonic only (bay occupancy) | Simpler build; hall gives real door-closed feedback |
 
 Explain the gateway, link and sensor changes against the proposal in the report.
 
@@ -23,28 +25,29 @@ Explain the gateway, link and sensor changes against the proposal in the report.
 
 | Part | Design |
 |---|---|
-| Gateway | **Raspberry Pi 5**, Raspberry Pi OS 64-bit, Python. Receives node frames, runs Face Recognition on the webcam image, drives the door servo, reads the IR obstacle sensor, publishes MQTT, posts parking events, buffers in SQLite during outages, sends LINE alerts. Runs as a systemd service (`Restart=always`) |
-| Camera | USB webcam, 720p, OpenCV `cv2.VideoCapture` |
+| Gateway | **Raspberry Pi 5**, Raspberry Pi OS 64-bit, Python. Receives node frames, runs Face Recognition on the webcam image, drives the door servo, reads the hall effect sensor, publishes MQTT, posts parking events, buffers in SQLite during outages, sends LINE alerts. Runs as a systemd service (`Restart=always`) |
+| Camera | USB webcam, 720p, OpenCV `cv2.VideoCapture`. Also the approach trigger: the Pi runs face detection continuously at low resolution and runs recognition once a face stays in view for a few frames |
 | Face Recognition | OpenCV YuNet (detection) + SFace (embedding), local enrollment, cosine-similarity threshold. No cloud inference. Liveness detection out of scope |
-| Sensor Node | ESP32 DOIT DevKit, PlatformIO + Arduino. **Two HC-SR04 ultrasonics** (entrance approach, bay occupancy), DHT22 (or DHT11), LDR, ENS160 (spare sensor type), LED lighting (on when dark) |
+| Sensor Node | ESP32 DOIT DevKit, PlatformIO + Arduino. **One HC-SR04 ultrasonic** (car in the bay or not), DHT22 (or DHT11), LDR, ENS160 (spare sensor type), LED lighting (on when dark) |
 | Node ↔ Gateway link | Same binary frame as before (`shared/protocol/garage_protocol.h`: node ID, SEQ, CRC16, ACK/retry, dedupe). **Transport to the Pi is decision D1 in PLAN.md** (recommended: Wi-Fi UDP) |
-| Gateway sensors | Camera + IR obstacle sensor (door path / closing interlock). Optional limit/hall switch for door-closed feedback |
-| Door | Sliding panel in guides, 180° positional servo with crank + rod (SG90 first, MG996R if needed), 2 mm Plaswood. Servo on **its own 5 V supply**, ground shared with the Pi, never powered from the Pi's 5 V pin |
+| Gateway sensors | Camera + hall effect sensor with a magnet on the door (door closed) |
+| Door | **Top-hinged flap, like a trapdoor.** The servo is mounted at the top of the door frame and swings the door outward to open; no rails. The servo holds the door's weight when open, so keep the panel light (2 mm Plaswood) and test whether an SG90 holds it, else use an MG996R. Servo on **its own 5 V supply**, ground shared with the Pi, never powered from the Pi's 5 V pin |
 | Cloud | MQTT over TLS (gateway) and WSS (browser) on one broker, using the existing contract in `docs/contract.json` / `docs/mqtt-schema.json`. Parking events: `POST /api/parking` → Supabase. Dashboard: React/Vite on Vercel. Alerts: LINE Messaging API |
 
 ## Main flow
 
-1. Entrance ultrasonic (node) reports someone/a car approaching.
-2. Pi captures a webcam frame and runs Face Recognition (M4 closed loop).
+1. The webcam (Pi) detects a face at the entrance.
+2. The Pi runs Face Recognition on it (M4 closed loop).
 3. Enrolled face → door opens → event logged. Unknown face → door stays closed, LINE alert with photo; the owner can open from the dashboard (authenticated, still subject to local interlocks).
-4. Bay ultrasonic (node) detects occupancy change → Pi posts a parking event to Supabase.
-5. Door closes after a timeout only if the IR sensor shows the path is clear. No confirmation within the movement timeout → Fault + alert.
+4. The node's ultrasonic detects the car entering or leaving the bay → Pi posts a parking event to Supabase.
+5. The door closes after a timeout, but not while the camera still sees someone in the doorway. The hall sensor must confirm "closed" within the movement timeout, otherwise Fault + alert.
 6. LDR on the node turns the LED on when it is dark. Environmental readings go to the dashboard.
 
 ## Door behaviour and safety (rule 4.3)
 
 - States: Closed, Opening, Open, Closing, Fault.
-- Safe stop: movement timeout, Stop command from the dashboard, IR obstruction interlock while closing.
+- Safe stop: movement timeout, Stop command from the dashboard, hall sensor confirmation of "closed", and no closing while the camera sees a person in the doorway.
+- Door feedback: the hall sensor confirms only "closed". "Open" is assumed once the servo reaches its open angle; report it as unconfirmed. The dashboard and the MQTT contract must accept this (see the dashboard review in PLAN.md).
 - Remote Open/Close needs dashboard authentication and is still checked against the local interlocks.
 - Reuse the logic of `gateway/src/door_controller.cpp` and its host tests when porting to Python.
 
@@ -52,7 +55,7 @@ Explain the gateway, link and sensor changes against the proposal in the report.
 
 - `RPi.GPIO` and `pigpio` do not work on the Pi 5 (RP1 chip). Use `gpiozero` (with `lgpio`) for inputs.
 - Servo: hardware PWM on GPIO18 (enable the PWM overlay in `/boot/firmware/config.txt`; confirm the Pi 5 parameters) or a PCA9685 over I2C. Software PWM jitters.
-- 3.3 V logic only. Power the IR obstacle module at 3.3 V so its output is safe for the Pi.
+- 3.3 V logic only. Pull the hall sensor output up to 3.3 V, never 5 V.
 - Use the official 27 W USB-C supply and the Active Cooler (Face Recognition load). Plan for SD-card corruption on hard power loss.
 - Work headless over SSH (VS Code Remote-SSH). Secrets go in a git-ignored `.env` on the Pi.
 
@@ -66,6 +69,7 @@ Explain the gateway, link and sensor changes against the proposal in the report.
 ## Rubric summary
 
 - M1 ≥5 sensor types (≥2 node, ≥2 gateway) · M2 actuator (servo) · M3 node → gateway link · M4 AI in a closed loop (face → door) · M5 cloud storage + dashboard · M6 notifications (LINE) · M7 safety · M8 public Git with commits from every member. Each missing item is −2.
+- M1 count: node = ultrasonic, DHT, LDR, ENS160; gateway = camera, hall effect → 6 types (ENS160 is the spare).
 - Planned E items: E1 (node FreeRTOS), E2 (node ISR), E4 (ACK/retry + SQLite buffering), E5 (TLS + auth + no secrets), E6 (node OTA). Spare: E8. E7 only if the instructor accepts Face Recognition on a Pi.
 - Metrics (repeated, mean + min/max): end-to-end latency, node → gateway delivery rate, face recognition accuracy, uptime.
 
