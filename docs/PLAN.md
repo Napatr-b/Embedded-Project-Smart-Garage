@@ -2,6 +2,7 @@
 
 Updated 28 Nov 2026. Final demo, report (≤10 pages), video and repo link are due **Tue 8 Dec 2026**.
 The current design is in [Smart_Garage_Handoff.md](Smart_Garage_Handoff.md). This file covers what is left and in what order.
+Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · [Tech debt review](tech-debt-review.md).
 
 ## Where we are (28 Nov)
 
