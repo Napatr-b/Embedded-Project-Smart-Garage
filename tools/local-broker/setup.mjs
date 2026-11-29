@@ -16,22 +16,7 @@ catch {
     web: { username: 'garage-web-test', password: randomBytes(24).toString('hex') } };
   await writeFile(file, JSON.stringify(c, null, 2));
 }
-const localHeader = new URL('gateway/include/config.local.h', root);
-try { await access(localHeader); console.log('Existing config.local.h preserved'); }
-catch {
-  await writeFile(localHeader, `#pragma once
-// LOCAL TEST ONLY: unencrypted MQTT on private LAN; no actuator output.
-// Fill these two fields yourself, save, then notify the assistant.
-#define GARAGE_WIFI_SSID ""
-#define GARAGE_WIFI_PASSWORD ""
-#define GARAGE_MQTT_URI "mqtt://${c.host}:${c.mqttPort}"
-#define GARAGE_MQTT_USERNAME ${JSON.stringify(c.board.username)}
-#define GARAGE_MQTT_PASSWORD ${JSON.stringify(c.board.password)}
-#define GARAGE_DEVICE_ID "garage-01"
-#define GARAGE_MQTT_CA_PEM ""
-#define GARAGE_SNTP_SERVER "pool.ntp.org"
-`);
-}
+// Gateway credentials are the "board" entry in local-test/broker.json.
 const topics = ['telemetry', 'status', 'command', 'ack', 'event'];
 const env = ['# LOCAL TEST ONLY; VITE values are visible to browser. Never use production credentials.',
   'VITE_LOCAL_TEST=true', 'VITE_DEVICE_ID=garage-01', `VITE_MQTT_URL=ws://127.0.0.1:${c.wsPort}/mqtt`,

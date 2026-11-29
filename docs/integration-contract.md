@@ -10,7 +10,7 @@
 
 ยืนยันจากคำขอและ proposal: Web ↔ Broker ↔ ESP32-S3; Sensor Node อ่าน LDR/DHT22/ENS160 ส่ง UART; กล้อง/IR/Ultrasonic/Servo ฝั่ง Gateway; ESP-WHO บนบอร์ด; บันทึกสถานะจอดรถลง Supabase ผ่าน HTTPS; LINE Messaging API; ไม่มี automatic closing และยังไม่กำหนดวิธีแสดงภาพกล้อง
 
-ร่างเสนอทีม: ทุก topic/field/timeout ในหน้านี้, UART framing/CRC, ACL, authentication, threshold รถ, servo pulse/มุม, pin map, feedback, obstruction detection และการ reset Fault ต้องตกลงก่อน hardware integration
+ร่างเสนอทีม: ทุก topic/field/timeout ในหน้านี้, node frame/CRC, ACL, authentication, threshold รถ, servo pulse/มุม, pin map, feedback, obstruction detection และการ reset Fault ต้องตกลงก่อน hardware integration
 
 ## ค่ากลางและ JSON Schema
 
@@ -144,27 +144,9 @@ type/message เป็น string และไม่ render เป็น HTML เ
 
 Event QoS 0 รอบนี้ยังไม่ทำ durable dedup/eventId ฝั่งคลาวด์ ต้องตกลง ID และ retention ก่อน HTTPS adapter จริง ห้ามอ้างว่า log ใน RAM เป็น durable history
 
-## UART ร่างสำหรับ Sensor Node (ยังไม่เปิด driver จริง)
+## Sensor Node → Gateway
 
-เสนอ UART 115200 baud, 8N1, logic 3.3V, common GND; **ยังไม่กำหนด TX/RX GPIO** ไม่เขียน firmware Sensor Node ในรอบนี้ ต้องให้เพื่อนยืนยัน baud/pins/framing ก่อน
-
-Frame เสนอ: `<JSON ASCII bytes>*<CRC16 4 uppercase hex>\n` ไม่เกิน 512 bytes JSON ไม่มี newline คำนวณ CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, refin=false, refout=false, xorout=0) บน bytes ก่อน `*` ทั้งหมด ไม่รวม `*`, hex และ newline Test vector ASCII `123456789` ต้องได้ `29B1`
-
-ตัวอย่างส่วน JSON (CRC ต้องคำนวณจาก bytes ที่ส่งจริง ไม่ใช่ placeholder):
-
-```json
-{"schemaVersion":1,"nodeId":"sensor-01","seq":42,"readings":{"temperature":29.4,"humidity":63,"ldrRaw":1820,"ledOn":false,"aqi":2,"tvocPpb":125,"eco2Ppm":540}}
-```
-
-ACK/NACK กลับเป็น JSON+CRC framing เดียวกัน:
-
-```json
-{"schemaVersion":1,"nodeId":"sensor-01","seq":42,"ack":true}
-```
-
-เสนอ ACK timeout 200 ms, retry สูงสุด 3 ครั้งด้วย nodeId/seq เดิม (รวมส่งครั้งแรกเป็น 4 attempts) checksum ผิดให้ NACK เมื่อทราบ nodeId/seq อย่างเชื่อถือได้ มิฉะนั้นทิ้งและรอ retry Gateway จำ seq ต่อ node ตอบ ACK ซ้ำแต่ไม่บันทึกซ้ำ Node ต้องตกลง bootId/seq wrap หรือ reset session handshake เพื่อไม่สับสนเมื่อ reboot Gateway เพิ่ม UTC timestamp หลังตรวจ CRC ผ่าน หากเวลาไม่ sync ให้พักเป็นข้อมูลไม่มีเวลา/monotonic ใน buffer แล้วตกลงวิธี backfill ห้ามแต่งเวลาสด
-
-UART ใช้ binary frame ตาม `shared/protocol/garage_protocol.h` และ [protocol.md](protocol.md) (ไม่ใช่ JSON) Gateway รับใน `gateway/src/node_link.cpp` แล้วเติมค่าเข้า telemetry (`distanceCm`, temperature ฯลฯ) เมื่อไม่ได้อยู่ในโหมด simulated
+ใช้ binary frame ตาม `shared/protocol/garage_protocol.h` และ [protocol.md](protocol.md) Gateway เติมค่าที่ได้เข้า telemetry (`distanceCm`, temperature ฯลฯ)
 
 ## Supabase, LINE และ authentication
 
@@ -180,7 +162,7 @@ ACL ขั้นต่ำ: browser publish เฉพาะ command ของ dev
 
 ## Door motion schema v2
 
-MQTT envelope schemaVersion is 2 on web and Gateway; update both together. Sensor UART remains version 1.
+MQTT envelope schemaVersion is 2 on web and Gateway; update both together. The node frame protocol remains version 1.
 - door adds Stopped for a normal mid-travel stop, distinct from Fault.
 - doorPosition: number 0 to 100 or null. 0 = fully closed; 100 = fully open. Simulation position is not physical feedback.
 - Missing position: web estimates the image only from Gateway Opening/Closing telemetry; stale/offline freezes estimation. It never infers successful completion.

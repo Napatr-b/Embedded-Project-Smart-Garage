@@ -20,7 +20,7 @@ Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · 
 
 ## Decisions made on 28 Nov
 
-1. **Gateway = Raspberry Pi 5 + USB webcam.** Python on Raspberry Pi OS (64-bit). `gateway/` and `camera-test/` (ESP32-S3) stay as a reference until the Pi version replaces them.
+1. **Gateway = Raspberry Pi 5 + USB webcam.** Python on Raspberry Pi OS (64-bit). The ESP32-S3 `gateway/` and `camera-test/` were removed on 29 Nov 2026 and kept under git tag `esp32s3-gateway`.
 2. **One ultrasonic, on the Sensor Node**, for bay occupancy only. The webcam itself detects someone at the entrance.
 3. **Door = top-hinged flap (like a trapdoor).** A servo at the top swings it outward. No rails.
 4. **Hall effect sensor replaces the IR sensor.** Magnet on the door, confirms "closed".
@@ -48,7 +48,7 @@ Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · 
 - [ ] Flash Raspberry Pi OS (hostname, Wi-Fi, SSH), clone the repo, Python venv, `gateway-pi/` folder
 - [ ] Webcam check: `cv2.VideoCapture(0)` at 720p, save a frame
 - [ ] Face detection (continuous, low resolution) + recognition (OpenCV YuNet + SFace), enrollment script, match threshold
-- [ ] Node link receiver for D1 (same frame format, ACK, dedupe, loss stats; port of `gateway/src/node_link.cpp`)
+- [ ] Node link receiver for D1 (same frame format, ACK, dedupe, loss stats; port of `gateway/src/node_link.cpp` from tag `esp32s3-gateway`)
 - [ ] Door controller in Python (port of `door_controller.cpp`: Closed / Opening / Open / Closing / Fault, movement timeout, Stop, hall confirmation, no closing while a person is in view)
 - [ ] Servo + hall sensor wiring, bench test
 - [ ] systemd service with `Restart=always`

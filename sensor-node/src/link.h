@@ -1,5 +1,5 @@
 #pragma once
-/* UART link to the gateway: framed messages (garage_protocol.h) with ACK + retry. */
+/* Link to the gateway: framed messages (garage_protocol.h) with ACK + retry. */
 #include <stdint.h>
 #include <stddef.h>
 
@@ -17,10 +17,6 @@ bool link_send(uint8_t type, const void *payload, uint8_t len, int *tries = null
 
 /* Call every loop(): turns the ACK LED off after LINK_LED_FLASH_MS (non-blocking). */
 void link_poll();
-
-/* UART self-test. Needs a jumper from PIN_LINK_TX to PIN_LINK_RX on this board and the gateway
- * unplugged. Sends 20 frames, checks each comes back intact, prints PASS/FAIL. */
-bool link_loopback_test();
 
 /* SEQ that the next link_send() will use. */
 uint16_t link_next_seq();

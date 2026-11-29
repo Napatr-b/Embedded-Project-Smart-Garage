@@ -20,7 +20,7 @@ Team project (Patr, Thanamas, bomxcopy). Miniature tabletop smart garage: a top-
 | Link | Shared frame format in `shared/protocol/garage_protocol.h`. Transport to the Pi still to be decided (PLAN.md D1) |
 | Door | Top-hinged flap (like a trapdoor): a servo mounted at the top swings the door outward to open. No rails. Servo on its own 5 V supply with shared ground |
 
-The ESP32-S3 firmware in `gateway/` and `camera-test/` is the previous gateway, kept as a reference for porting (door state machine, command guard, MQTT contract).
+The previous ESP32-S3 gateway (`gateway/`, `camera-test/`) was removed on 29 Nov 2026. It is kept under the git tag `esp32s3-gateway` as a reference for porting (door state machine, command guard, node link receiver): `git show esp32s3-gateway:gateway/src/door_controller.cpp`.
 
 ## Rules that must hold
 
@@ -37,14 +37,12 @@ The ESP32-S3 firmware in `gateway/` and `camera-test/` is the previous gateway, 
 ## Repo layout
 
 ```
-gateway/        ESP32-S3 gateway firmware (ESP-IDF), previous design, reference only
-camera-test/    OV2640 test for the ESP32-S3, previous design
 sensor-node/    ESP32 DOIT node (PlatformIO + Arduino): link, ultrasonic, env_sensors
 shared/protocol garage_protocol.h: frame, CRC16, parser
 supabase/       PostgreSQL migrations
 dashboard/      React + Vite web app + parking API (Vercel)
 cloud/          MQTT / LINE notes
-tools/          link probes, local MQTT broker, contract sync
+tools/          local MQTT test broker, contract sync
 docs/           handoff, plan, protocol, pin map, test plan, proposal
 ```
 

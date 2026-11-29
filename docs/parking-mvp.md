@@ -1,6 +1,6 @@
 # Smart Garage · ตั้งค่าช่องจอดรถ
 
-Ultrasonic บน Sensor Node ส่งระยะผ่าน UART ให้ ESP32 Gateway เมื่อสถานะเปลี่ยน Gateway ส่งเหตุการณ์ไปที่ `POST /api/parking` ผ่าน HTTPS เพื่อบันทึกลง Supabase PostgreSQL แม้ไม่มีใครเปิด Dashboard Dashboard อ่าน `GET /api/parking` ทุก 5 วินาทีและแสดงในการ์ดพื้นที่จอดรถพร้อมเวลาไทย
+Ultrasonic บน Sensor Node ส่งระยะให้ Raspberry Pi Gateway เมื่อสถานะเปลี่ยน Gateway ส่งเหตุการณ์ไปที่ `POST /api/parking` ผ่าน HTTPS เพื่อบันทึกลง Supabase PostgreSQL แม้ไม่มีใครเปิด Dashboard Dashboard อ่าน `GET /api/parking` ทุก 5 วินาทีและแสดงในการ์ดพื้นที่จอดรถพร้อมเวลาไทย
 
 ## สร้าง Supabase project และใช้ migration
 
@@ -18,21 +18,21 @@ Backend บันทึกเหตุการณ์ `OCCUPANCY_CHANGED` ด้
 | --- | --- |
 | `SUPABASE_URL` | Project URL เช่น `https://PROJECT_REF.supabase.co` |
 | `SUPABASE_SECRET_KEY` | Secret key ของโปรเจกต์ |
-| `PARKING_GATEWAY_ID` | รหัสเดียวกับ `GARAGE_DEVICE_ID` ค่าเริ่มต้นคือ `garage-01` |
-| `PARKING_DEVICE_TOKEN` | ค่าสุ่มที่ตรงกับ `GARAGE_PARKING_TOKEN` บน Gateway |
+| `PARKING_GATEWAY_ID` | รหัสเดียวกับ device ID ของ Gateway ค่าเริ่มต้นคือ `garage-01` |
+| `PARKING_DEVICE_TOKEN` | ค่าสุ่มที่ตรงกับ token ใน `.env` ของ Gateway |
 
 รัน `npm.cmd run dev` แล้วเปิด URL ที่ Vite แสดง สำหรับทดสอบโดยไม่ใช้ Supabase ให้ตั้ง `PARKING_MOCK=1` และตั้ง device token ไว้ด้วย ข้อมูลจำลองอยู่ในหน่วยความจำและหายเมื่อรีสตาร์ต Vite
 
 บน Vercel ตั้ง **Root Directory** เป็น `dashboard` ใช้ Vite preset และตั้งตัวแปร Backend ทั้งสี่ใน Project Environment Variables เก็บ secret ฝั่งเซิร์ฟเวอร์ ห้ามตั้งชื่อขึ้นต้นด้วย `VITE_` หรือ commit ไฟล์ตั้งค่าจริง
 
-## ตั้งค่า Gateway ESP32
+## สิ่งที่ Gateway (Raspberry Pi) ต้องทำ
 
-1. เปิด Ultrasonic บน Sensor Node และต่อ UART ตาม [ผังขา](pin-map.md) ติดตั้งเซนเซอร์ให้มีพื้นผิวสะท้อนคลื่นกลับเมื่อช่องจอดว่าง
-2. คัดลอก `gateway/include/config.example.h` เป็น `config.local.h` แล้วตั้ง Wi-Fi, `GARAGE_DEVICE_ID`, `GARAGE_PARKING_URL` เป็น URL HTTPS เต็มที่ลงท้ายด้วย `/api/parking` และ `GARAGE_PARKING_TOKEN` ให้ตรงกับ Backend
-3. ปรับ `GARAGE_PARKING_OCCUPIED_CM`, `GARAGE_PARKING_VACANT_CM` และ `GARAGE_PARKING_STABLE_SAMPLES` ให้ตรงกับหน้างาน ค่าเริ่มต้นคือ 3 ค่าต่อเนื่องที่ ≤ 60 ซม. สำหรับมีรถ และ ≥ 80 ซม. สำหรับว่าง
-4. ใน `gateway` รัน `pio run -e gateway_mqtt` เพื่อคอมไพล์ และ `pio run -e gateway_mqtt -t upload` เพื่อแฟลช จากนั้นใช้ `pio device monitor` ดูผล POST
+1. รับระยะจาก Ultrasonic บน Sensor Node ผ่าน node link ([protocol.md](protocol.md)) ติดตั้งเซนเซอร์ให้มีพื้นผิวสะท้อนคลื่นกลับเมื่อช่องจอดว่าง
+2. ตัดสินสถานะแบบมี hysteresis: มีรถเมื่อได้ ≤ 60 ซม. ต่อเนื่อง 3 ค่า และว่างเมื่อได้ ≥ 80 ซม. ต่อเนื่อง 3 ค่า (ปรับให้ตรงกับหน้างาน)
+3. ส่ง `POST /api/parking` ผ่าน HTTPS พร้อม device token ใน `.env` ของ Pi (ไม่ commit) เมื่อสถานะเปลี่ยน หลังเวลา sync แล้วเท่านั้น
+4. ถ้าส่งไม่สำเร็จ (ไม่ได้ HTTP 200/201) ให้เก็บใน SQLite แล้วส่งซ้ำเมื่อกลับมาออนไลน์ (E4)
 
-Gateway รอ SNTP ก่อนส่งสถานะเสถียรครั้งแรกและทุกครั้งที่เปลี่ยน ใช้ certificate bundle ตรวจ TLS และส่ง payload เดิมซ้ำเมื่อยังไม่ได้ HTTP 200 หรือ 201 คิวใน RAM เก็บได้ 16 รายการนอกเหนือจากรายการที่กำลังส่ง และข้อมูลในคิวหายเมื่อรีบูต
+Gateway ESP32-S3 เดิมที่ทำหน้าที่นี้ถูกลบออกแล้ว ดูโค้ดเดิมได้ที่ git tag `esp32s3-gateway` (`gateway/src/parking.cpp`)
 
 ## ทดสอบ API
 

@@ -14,8 +14,6 @@ secrets.h
 .vscode/launch.json
 .vscode/ipch
 build/
-sdkconfig.old
-managed_components/
 
 # Node / dashboard
 node_modules/
@@ -36,6 +34,3 @@ local-test/
 tmp/
 *.log
 .vscode/
-gateway/sdkconfig.*
-!gateway/sdkconfig.defaults
-gateway/dependencies.lock

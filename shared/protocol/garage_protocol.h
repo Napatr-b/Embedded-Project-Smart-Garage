@@ -1,6 +1,6 @@
 #pragma once
 /*
- * Smart Garage: Node <-> Gateway UART protocol (shared by both firmwares).
+ * Smart Garage: Node <-> Gateway frame protocol (node firmware; the Pi gateway parses the same bytes).
  *
  * Frame (little-endian):
  *   [SOF 0xA5][VER][TYPE][NODE_ID][SEQ lo][SEQ hi][LEN][PAYLOAD x LEN][CRC lo][CRC hi]

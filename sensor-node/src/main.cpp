@@ -2,7 +2,7 @@
  * Smart Garage: Sensor Node firmware (ESP32 DOIT, Arduino)
  *
  * Each feature lives in its own file:
- *   link.cpp         UART link to the gateway: framing, ACK/retry (E4)
+ *   link.cpp         link to the gateway (ESP-NOW): framing, ACK/retry (E4)
  *   ultrasonic.cpp   HC-SR04 distance
  *   env_sensors.cpp  DHT22, LDR, ENS160 (stub), LED lighting
  * This file only schedules them. Turn features on/off in include/config.h.
@@ -72,13 +72,6 @@ static void send_env() {
 void setup() {
   Serial.begin(115200);
   link_begin();
-#if LINK_LOOPBACK_TEST
-  Serial.println("\n[loopback] UART self-test mode (LINK_LOOPBACK_TEST=1 in config.h). Repeats every 2 s.");
-  for (;;) {           /* stays here on purpose: wiggle the jumper and watch PASS/FAIL change */
-    link_loopback_test();
-    delay(2000);
-  }
-#endif
 #if FEATURE_ULTRASONIC
   ultrasonic_begin();
 #endif

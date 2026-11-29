@@ -15,8 +15,6 @@ Current design: [docs/Smart_Garage_Handoff.md](docs/Smart_Garage_Handoff.md) · 
 
 ```
 gateway-pi/     (planned) Raspberry Pi 5 gateway, Python
-gateway/        Previous ESP32-S3 N16R8 gateway (ESP-IDF), reference only
-camera-test/    Previous OV2640 test for the ESP32-S3, reference only
 sensor-node/    ESP32 DOIT DevKit, PlatformIO + Arduino
 shared/         Node <-> gateway frame protocol
 cloud/          บันทึกการตั้งค่า MQTT / LINE
@@ -48,4 +46,4 @@ docs/           Design handoff, proposal, protocol, pin map, test plan
 
 ## Dashboard / Gateway import
 
-See [import and run notes](docs/LOCAL-IMPORT.md) for the imported dashboard and the previous N16R8 gateway.
+The previous ESP32-S3 gateway firmware and OV2640 camera test were removed on 29 Nov 2026; they are kept under the git tag `esp32s3-gateway`.

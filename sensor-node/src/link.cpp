@@ -4,27 +4,21 @@
 #include "config.h"
 #include "garage_protocol.h"
 #include "pins.h"
-#if LINK_USE_ESPNOW
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
-#endif
 
 /*
- * Two transports carry the SAME garage_protocol.h frames (node ID, SEQ, CRC16):
- *   LINK_USE_ESPNOW 1  ESP-NOW radio (default): no wires between the boards.
- *   LINK_USE_ESPNOW 0  wired UART2 (GPIO16/17), the original design.
- * ACK/retry, SEQ and dedupe work the same either way; only "send a frame" and
- * "wait for the ACK" below differ.
+ * ESP-NOW transport for garage_protocol.h frames (node ID, SEQ, CRC16).
+ * Only "send a frame" (tx_frame) and "wait for the ACK" (wait_for_ack) are transport-specific;
+ * ACK/retry, SEQ and dedupe stay the same when the Wi-Fi UDP transport replaces this (PLAN.md D1).
  */
 
-static HardwareSerial Link(2);      /* UART transport, also used by the loopback self-test */
 static uint16_t seq = 0;            /* one counter for all message types: gateway counts gaps as loss */
 static LinkStats stats = {0, 0};
 static bool led_on = false;
 static uint32_t led_on_since = 0;
 
-#if LINK_USE_ESPNOW
 static const uint8_t kBroadcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 static uint8_t gateway_mac[6];
 static bool gateway_known = false;   /* learned from the first ACK; until then we broadcast */
@@ -94,14 +88,9 @@ static void espnow_after_send(bool acked) {
   Serial.printf("[link] no gateway on channel %u, trying channel %u\n", channel, next);
   set_channel(next);
 }
-#endif
 
 void link_begin() {
-#if LINK_USE_ESPNOW
   espnow_begin();
-#else
-  Link.begin(LINK_BAUD, SERIAL_8N1, PIN_LINK_RX, PIN_LINK_TX);
-#endif
   if (PIN_LINK_LED >= 0) {
     pinMode(PIN_LINK_LED, OUTPUT);
     digitalWrite(PIN_LINK_LED, LOW);
@@ -126,16 +115,11 @@ void link_poll() {
 }
 
 static void tx_frame(const uint8_t *frame, size_t n) {
-#if LINK_USE_ESPNOW
   esp_now_send(gateway_known ? gateway_mac : kBroadcast, frame, n);
-#else
-  Link.write(frame, n);
-#endif
 }
 
 static bool wait_for_ack(uint16_t expect_seq) {
   uint32_t start = millis();
-#if LINK_USE_ESPNOW
   while (millis() - start < ACK_TIMEOUT_MS) {
     uint32_t w = ack_word;
     if ((w >> 16) && (uint16_t)w == expect_seq) {
@@ -152,19 +136,6 @@ static bool wait_for_ack(uint16_t expect_seq) {
     }
     delay(1);
   }
-#else
-  gp_parser_t p = {};
-  while (millis() - start < ACK_TIMEOUT_MS) {
-    while (Link.available()) {
-      size_t n = gp_parser_feed(&p, (uint8_t)Link.read());
-      if (n && gp_type(p.buf) == GP_MSG_ACK &&
-          gp_node_id(p.buf) == NODE_ID && gp_seq(p.buf) == expect_seq) {
-        return true;
-      }
-    }
-    delay(1);
-  }
-#endif
   return false;
 }
 
@@ -173,11 +144,7 @@ bool link_send(uint8_t type, const void *payload, uint8_t len, int *tries) {
   size_t n = gp_build_frame(frame, type, NODE_ID, seq, payload, len);
   if (!n) return false;
 
-#if LINK_USE_ESPNOW
   ack_word = 0;                            /* forget ACKs for older SEQs */
-#else
-  while (Link.available()) Link.read();   /* drop stale bytes (e.g. a late ACK for an old SEQ) */
-#endif
 
   bool acked = false;
   int attempt = 0;
@@ -192,55 +159,12 @@ bool link_send(uint8_t type, const void *payload, uint8_t len, int *tries) {
     stats.acked++;
     led_flash();
   }
-#if LINK_USE_ESPNOW
   espnow_after_send(acked);
-#endif
   if (tries) *tries = attempt;
   seq++;
   return acked;
 }
 
 uint16_t link_next_seq() { return seq; }
-
-bool link_loopback_test() {
-  /* UART only. With TX jumpered to RX, every byte we send comes straight back. We send real frames
-   * and check they parse with a valid CRC and match byte for byte. This isolates the board: if this
-   * passes but the real link fails, the problem is the wires between the boards or the gateway. */
-  Link.begin(LINK_BAUD, SERIAL_8N1, PIN_LINK_RX, PIN_LINK_TX);
-  const int kFrames = 20;
-  int ok = 0;
-  uint32_t bytes_back = 0;
-  for (int i = 0; i < kFrames; i++) {
-    gp_ultrasonic_t m = {(uint16_t)(100 + i), GP_US_OK};
-    uint8_t frame[GP_MAX_FRAME];
-    size_t n = gp_build_frame(frame, GP_MSG_ULTRASONIC, NODE_ID, (uint16_t)i, &m, sizeof(m));
-    while (Link.available()) Link.read();
-    Link.write(frame, n);
-
-    gp_parser_t p = {};
-    uint32_t start = millis();
-    bool match = false;
-    while (!match && millis() - start < 50) {
-      while (Link.available()) {
-        bytes_back++;
-        size_t got = gp_parser_feed(&p, (uint8_t)Link.read());
-        if (got == n && memcmp(p.buf, frame, n) == 0) match = true;
-      }
-      delay(1);
-    }
-    if (match) ok++;
-  }
-
-  Serial.printf("[loopback] %d/%d frames echoed OK, %lu bytes back: ", ok, kFrames,
-                (unsigned long)bytes_back);
-  if (ok == kFrames)
-    Serial.println("PASS, this board's UART TX/RX pins work");
-  else if (bytes_back == 0)
-    Serial.printf("FAIL, nothing back: jumper GPIO%d -> GPIO%d missing, or pin dead\n", PIN_LINK_TX,
-                  PIN_LINK_RX);
-  else
-    Serial.println("FAIL, bytes came back corrupted: loose jumper or noise");
-  return ok == kFrames;
-}
 
 LinkStats link_stats() { return stats; }

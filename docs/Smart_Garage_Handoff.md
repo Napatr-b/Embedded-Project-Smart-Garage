@@ -1,6 +1,6 @@
 # Smart Garage: design handoff
 
-Source of truth for the current design (updated 28 Nov 2026). Where older files disagree (the proposal PDF, the drawio diagram, `wiring.md`, `framework-decision.md`, the ESP32-S3 `gateway/` firmware), this file wins. The work plan and schedule are in [PLAN.md](PLAN.md).
+Source of truth for the current design (updated 28 Nov 2026). Where older files disagree (the proposal PDF, the drawio diagram, the ESP32-S3 firmware under git tag `esp32s3-gateway`), this file wins. The work plan and schedule are in [PLAN.md](PLAN.md).
 
 ## Goal
 
@@ -49,7 +49,7 @@ Explain the gateway, link and sensor changes against the proposal in the report.
 - Safe stop: movement timeout, Stop command from the dashboard, hall sensor confirmation of "closed", and no closing while the camera sees a person in the doorway.
 - Door feedback: the hall sensor confirms only "closed". "Open" is assumed once the servo reaches its open angle; report it as unconfirmed. The dashboard and the MQTT contract must accept this (see the dashboard review in PLAN.md).
 - Remote Open/Close needs dashboard authentication and is still checked against the local interlocks.
-- Reuse the logic of `gateway/src/door_controller.cpp` and its host tests when porting to Python.
+- Reuse the logic of `gateway/src/door_controller.cpp` and its host tests (git tag `esp32s3-gateway`) when porting to Python.
 
 ## Pi 5 notes
 
@@ -76,5 +76,5 @@ Explain the gateway, link and sensor changes against the proposal in the report.
 ## Existing files
 
 - `docs/Smart_Garage_Proposal_TH.pdf`: submitted proposal (predates Supabase, ESP-NOW and the Pi).
-- `gateway/`, `camera-test/`: ESP32-S3 firmware and OV2640 test, kept as reference until the Pi gateway replaces them.
+- ESP32-S3 gateway firmware and OV2640 test: removed 29 Nov 2026, kept under git tag `esp32s3-gateway`.
 - Smart_Garage_Architecture.drawio and Smart_Garage.blend (outside the repo): update the gateway block to the Pi 5.
