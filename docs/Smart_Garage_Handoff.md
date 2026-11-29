@@ -70,7 +70,8 @@ Explain the gateway, link and sensor changes against the proposal in the report.
 
 - M1 ≥5 sensor types (≥2 node, ≥2 gateway) · M2 actuator (servo) · M3 node → gateway link · M4 AI in a closed loop (face → door) · M5 cloud storage + dashboard · M6 notifications (LINE) · M7 safety · M8 public Git with commits from every member. Each missing item is −2.
 - M1 count: node = ultrasonic, DHT, LDR, ENS160; gateway = camera, hall effect → 6 types (ENS160 is the spare).
-- Planned E items: E1 (node FreeRTOS), E2 (node ISR), E4 (ACK/retry + SQLite buffering), E5 (TLS + auth + no secrets), E6 (node OTA). Spare: E8. E7 only if the instructor accepts Face Recognition on a Pi.
+- Planned E items: E1 (node FreeRTOS), E2 (node ISR), E4 (ACK/retry + SQLite buffering), E5 (TLS + auth + no secrets), E7 (Face Recognition on the Pi gateway; course FAQ #4 allows the gateway, confirm with the instructor). Spares: E6 (node OTA), E8.
+- M5: raw sensor readings must be stored in Supabase (`sensor_readings`), not only parking events.
 - Metrics (repeated, mean + min/max): end-to-end latency, node → gateway delivery rate, face recognition accuracy, uptime.
 
 ## Existing files

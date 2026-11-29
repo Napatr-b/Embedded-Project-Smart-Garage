@@ -1,6 +1,6 @@
 # Smart Garage: plan to the final demo
 
-Updated 28 Nov 2026. Final demo, report (≤10 pages), video and repo link are due **Tue 8 Dec 2026**.
+Updated 29 Nov 2026. Final demo, report (≤10 pages), video and repo link are due **Tue 8 Dec 2026**.
 The current design is in [Smart_Garage_Handoff.md](Smart_Garage_Handoff.md). This file covers what is left and in what order.
 Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · [Tech debt review](tech-debt-review.md).
 
@@ -13,7 +13,7 @@ Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · 
 | Frame protocol (node ID, SEQ, CRC16, ACK/retry, dedupe) | Written, used on both boards. Kept for the Pi |
 | Node ultrasonic (bay occupancy) | Working on the node, sent every 1 s |
 | Dashboard (React/Vite), MQTT contract, Supabase parking API | Built, unit-tested, parking API tested in mock mode. Not deployed. Needs rework, see below |
-| ESP32-S3 gateway firmware (ESP-IDF) | Builds; door state machine and command guard tested on the host. **Being replaced by the Pi** |
+| ESP32-S3 gateway firmware (ESP-IDF) | **Removed 29 Nov**, kept under git tag `esp32s3-gateway` (door state machine, command guard, node link receiver to port) |
 | OV2640 camera on the ESP32-S3 | **Did not work.** No progress since 23 Nov. Replaced by Pi 5 + USB webcam |
 | Node environment sensors (DHT22, LDR, ENS160), LED | Code stubs only, not wired (`FEATURE_ENV 0`) |
 | Servo, door, hall sensor, Face Recognition, LINE, MQTT broker, Vercel deploy | Not started / not tested |
@@ -32,14 +32,16 @@ Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · 
 | D1 | Node ↔ Pi link (the Pi has no ESP-NOW) | **A. Wi-Fi UDP**: node and Pi on the same hotspot, same frames + ACK over UDP. **B. ESP32-S3 as a radio bridge**: keeps the verified ESP-NOW link, S3 forwards frames to the Pi over USB serial. **C. Wired UART** to the Pi | **A**: one less board, small change in `link.cpp`, and Wi-Fi on the node makes OTA (E6) easy. B is the fallback if the hotspot is unreliable |
 | D2 | Servo drive from the Pi | Pi 5 hardware PWM (GPIO18), or PCA9685 over I2C | Hardware PWM first; PCA9685 if the servo jitters |
 | D3 | Servo size | SG90 vs MG996R | Test whether an SG90 holds the door open; the servo carries the door's weight in this design |
-| D4 | E7 (on-device AI) with Face Recognition on a Pi | Ask the instructor | Plan without E7; add it only if approved |
+| D4 | E7 (on-device AI) with Face Recognition on a Pi | Course FAQ #4 says on-device AI may run on the gateway | Plan **with** E7 (it replaces E6 OTA); confirm with the instructor since the E7 text says "MCU" |
 | D5 | DHT22 vs DHT11, ENS160 availability | Check the lab inventory | Whatever is in hand by Mon 30 Nov |
 | D6 | Dashboard login for remote Open/Close (rule: remote commands need authentication) | Broker username/password per user, a shared dashboard password, or Supabase Auth | See the dashboard review below |
 
 ## Rubric targets
 
 - **M1–M8 all required** (each missing = −2). M1 with this design: node = ultrasonic, DHT, LDR, ENS160; gateway = camera, hall effect. 6 types, ENS160 is the spare.
-- **E items (pick 5):** E1 FreeRTOS on the node (≥3 tasks: sensor read, link TX/retry, LED/env), E2 ISR on the node (ultrasonic ECHO edge capture with deferred processing via a queue), E4 ACK/retry (done) + SQLite store-and-forward on the Pi, E5 MQTT over TLS + HTTPS device token + no secrets in Git, E6 OTA for the node. Spare: E8 (own DHT driver at bus level). E7 only if D4 is approved.
+- **E items (pick 5):** E1 FreeRTOS on the node (≥3 tasks: sensor read, link TX/retry, LED/env), E2 ISR on the node (ultrasonic ECHO edge capture with deferred processing via a queue), E4 ACK/retry (done) + SQLite store-and-forward on the Pi, E5 MQTT over TLS + HTTPS device token + no secrets in Git, E7 Face Recognition on the Pi gateway (FAQ #4). Spares: E6 OTA for the node, E8 (own DHT driver at bus level).
+- **M5 needs raw sensor data in cloud storage.** MQTT is not storage, and Supabase only stores parking events so far: the Pi must also write readings to the `sensor_readings` table.
+- **Scalability (2 of 3 points)** needs 1 physical node + 2 simulated nodes, each identified by the gateway **and the dashboard**. Node ID in the frames alone earns 1 point.
 - E1 and E2 no longer fit on the gateway, so the node firmware must move from `loop()` to FreeRTOS tasks.
 
 ## Work list
@@ -57,6 +59,7 @@ Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · 
 - [ ] MQTT broker with TLS + WSS (e.g. HiveMQ Cloud / EMQX Cloud free tier), credentials, topic ACL
 - [ ] Pi publishes the MQTT contract (`docs/contract.json`, `docs/mqtt-schema.json`); update the contract for hall-only door feedback
 - [ ] Pi posts parking events to the existing `POST /api/parking` (Supabase)
+- [ ] Pi uploads raw readings (DHT, LDR, ENS160, distance) to Supabase `sensor_readings` in batches; buffered in SQLite while offline (M5 + E4)
 - [ ] SQLite buffer on the Pi + replay on reconnect (E4)
 - [ ] LINE Messaging API: unknown face (with photo URL, e.g. Supabase Storage), door fault, door left open, node offline
 
@@ -67,11 +70,13 @@ Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · 
 - [x] Fix door feedback for hall-only confirmation (`doorClosed` in telemetry, see `docs/mqtt-schema.json`)
 - [x] Stop re-rendering the whole page every 50 ms (1 s clock, CSS door animation)
 - [x] Face events, entrance card and visitor photo link (`imageUrl` on events)
+- [ ] Per-node view: `nodeId` in telemetry and a small node list on the dashboard (scalability)
 - [ ] Login for remote control (D6)
 - [ ] Deploy to Vercel
 
 ### Sensor Node
-- [ ] Transport for D1 in `link.cpp`
+- [ ] Transport for D1 in `link.cpp` (UART removed 29 Nov; ESP-NOW is the only transport until then)
+- [ ] Laptop script that sends frames as nodes 2 and 3 (scalability demo)
 - [ ] Wire DHT, LDR, ENS160, LED; turn on `FEATURE_ENV`
 - [ ] FreeRTOS tasks + queues (E1), ECHO ISR with deferred processing (E2)
 - [ ] OTA (E6)
@@ -94,7 +99,7 @@ Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · 
 | Mon 7 Dec | Video, report, README credits / AI declaration, final commits |
 | **Tue 8 Dec** | **Demo and submission** |
 
-If the schedule slips, cut in this order: E6 OTA → ENS160 → dashboard polish. Never cut an M item.
+If the schedule slips, cut in this order: E6 OTA → ENS160 → dashboard polish. Never cut an M item (M5 raw readings included).
 
 ## Dashboard review (28 Nov)
 
