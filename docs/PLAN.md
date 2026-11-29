@@ -24,12 +24,12 @@ Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · 
 2. **One ultrasonic, on the Sensor Node**, for bay occupancy only. The webcam itself detects someone at the entrance.
 3. **Door = top-hinged flap (like a trapdoor).** A servo at the top swings it outward. No rails.
 4. **Hall effect sensor replaces the IR sensor.** Magnet on the door, confirms "closed".
+5. **Node ↔ Pi link = Wi-Fi UDP** (decided 29 Nov, was D1). Same frames + ACK; the Pi broadcasts a discovery beacon so no fixed IP is needed. See [protocol.md](protocol.md).
 
 ## Decisions still needed
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
-| D1 | Node ↔ Pi link (the Pi has no ESP-NOW) | **A. Wi-Fi UDP**: node and Pi on the same hotspot, same frames + ACK over UDP. **B. ESP32-S3 as a radio bridge**: keeps the verified ESP-NOW link, S3 forwards frames to the Pi over USB serial. **C. Wired UART** to the Pi | **A**: one less board, small change in `link.cpp`, and Wi-Fi on the node makes OTA (E6) easy. B is the fallback if the hotspot is unreliable |
 | D2 | Servo drive from the Pi | Pi 5 hardware PWM (GPIO18), or PCA9685 over I2C | Hardware PWM first; PCA9685 if the servo jitters |
 | D3 | Servo size | SG90 vs MG996R | Test whether an SG90 holds the door open; the servo carries the door's weight in this design |
 | D4 | E7 (on-device AI) with Face Recognition on a Pi | Course FAQ #4 says on-device AI may run on the gateway | Plan **with** E7 (it replaces E6 OTA); confirm with the instructor since the E7 text says "MCU" |
@@ -50,7 +50,7 @@ Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · 
 - [ ] Flash Raspberry Pi OS (hostname, Wi-Fi, SSH), clone the repo, Python venv, `gateway-pi/` folder
 - [ ] Webcam check: `cv2.VideoCapture(0)` at 720p, save a frame
 - [ ] Face detection (continuous, low resolution) + recognition (OpenCV YuNet + SFace), enrollment script, match threshold
-- [ ] Node link receiver for D1 (same frame format, ACK, dedupe, loss stats; port of `gateway/src/node_link.cpp` from tag `esp32s3-gateway`)
+- [x] Node link receiver: `gateway-pi/node_link.py` (UDP, ACK, dedupe, loss stats, online/offline, beacon). Tested on a laptop with `tools/fake_node.py`; **not yet with the real node**
 - [ ] Door controller in Python (port of `door_controller.cpp`: Closed / Opening / Open / Closing / Fault, movement timeout, Stop, hall confirmation, no closing while a person is in view)
 - [ ] Servo + hall sensor wiring, bench test
 - [ ] systemd service with `Restart=always`
@@ -75,8 +75,8 @@ Reviews from 28 Nov: [Pi gateway design review](pi-gateway-design-review.md) · 
 - [ ] Deploy to Vercel
 
 ### Sensor Node
-- [ ] Transport for D1 in `link.cpp` (UART removed 29 Nov; ESP-NOW is the only transport until then)
-- [ ] Laptop script that sends frames as nodes 2 and 3 (scalability demo)
+- [x] Wi-Fi UDP transport in `link.cpp` + `secrets.example.h` (written 29 Nov; **not yet built or run on the board**)
+- [x] `tools/fake_node.py`: simulated nodes 2 and 3 (scalability demo), `--drop` for the E4 demo
 - [ ] Wire DHT, LDR, ENS160, LED; turn on `FEATURE_ENV`
 - [ ] FreeRTOS tasks + queues (E1), ECHO ISR with deferred processing (E2)
 - [ ] OTA (E6)

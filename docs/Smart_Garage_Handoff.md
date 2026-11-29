@@ -18,6 +18,7 @@ A tabletop garage that opens its top-hinged door for an enrolled face, shows whe
 | 28 Nov | **Gateway: ESP32-S3 → Raspberry Pi 5 + USB webcam** | Camera failure; Face Recognition is much easier in Python/OpenCV (course FAQ #1 allows a Pi gateway) |
 | 28 Nov | **Door: sliding panel → top-hinged flap** swung outward by a servo at the top | No rails or crank to build |
 | 28 Nov | **IR obstacle sensor → hall effect sensor** (door closed); one ultrasonic only (bay occupancy) | Simpler build; hall gives real door-closed feedback |
+| 29 Nov | **ESP-NOW → Wi-Fi UDP** between node and gateway; UART and ESP32-S3 code removed (git tag `esp32s3-gateway`) | The Pi has no ESP-NOW; UDP also makes simulated nodes and OTA easy |
 
 Explain the gateway, link and sensor changes against the proposal in the report.
 
@@ -29,7 +30,7 @@ Explain the gateway, link and sensor changes against the proposal in the report.
 | Camera | USB webcam, 720p, OpenCV `cv2.VideoCapture`. Also the approach trigger: the Pi runs face detection continuously at low resolution and runs recognition once a face stays in view for a few frames |
 | Face Recognition | OpenCV YuNet (detection) + SFace (embedding), local enrollment, cosine-similarity threshold. No cloud inference. Liveness detection out of scope |
 | Sensor Node | ESP32 DOIT DevKit, PlatformIO + Arduino. **One HC-SR04 ultrasonic** (car in the bay or not), DHT22 (or DHT11), LDR, ENS160 (spare sensor type), LED lighting (on when dark) |
-| Node ↔ Gateway link | Same binary frame as before (`shared/protocol/garage_protocol.h`: node ID, SEQ, CRC16, ACK/retry, dedupe). **Transport to the Pi is decision D1 in PLAN.md** (recommended: Wi-Fi UDP) |
+| Node ↔ Gateway link | Same binary frame as before (`shared/protocol/garage_protocol.h`: node ID, SEQ, CRC16, ACK/retry, dedupe) over **Wi-Fi UDP** on the same hotspot; the Pi broadcasts a discovery beacon (`docs/protocol.md`) |
 | Gateway sensors | Camera + hall effect sensor with a magnet on the door (door closed) |
 | Door | **Top-hinged flap, like a trapdoor.** The servo is mounted at the top of the door frame and swings the door outward to open; no rails. The servo holds the door's weight when open, so keep the panel light (2 mm Plaswood) and test whether an SG90 holds it, else use an MG996R. Servo on **its own 5 V supply**, ground shared with the Pi, never powered from the Pi's 5 V pin |
 | Cloud | MQTT over TLS (gateway) and WSS (browser) on one broker, using the existing contract in `docs/contract.json` / `docs/mqtt-schema.json`. Parking events: `POST /api/parking` → Supabase. Dashboard: React/Vite on Vercel. Alerts: LINE Messaging API |

@@ -14,7 +14,7 @@ Current design: [docs/Smart_Garage_Handoff.md](docs/Smart_Garage_Handoff.md) · 
 ## โครงสร้างโปรเจกต์
 
 ```
-gateway-pi/     (planned) Raspberry Pi 5 gateway, Python
+gateway-pi/     Raspberry Pi 5 gateway, Python (node link so far; see gateway-pi/README.md)
 sensor-node/    ESP32 DOIT DevKit, PlatformIO + Arduino
 shared/         Node <-> gateway frame protocol
 cloud/          บันทึกการตั้งค่า MQTT / LINE
@@ -27,7 +27,7 @@ docs/           Design handoff, proposal, protocol, pin map, test plan
 
 1. Install VS Code + PlatformIO.
 2. Open `sensor-node/` as a PlatformIO project, then Build / Upload.
-3. Raspberry Pi gateway setup will be documented in `gateway-pi/README.md`.
+3. Pi gateway and testing without the node board: `gateway-pi/README.md`.
 4. Keep credentials in git-ignored files (`.env`, `config.local.h`) and commit only `*.example` templates. **Never commit secrets.**
 
 ## Team

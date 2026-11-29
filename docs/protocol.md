@@ -2,7 +2,19 @@
 
 ## Node -> Gateway
 
-Defined in `shared/protocol/garage_protocol.h`. One frame per packet. Current transport: **ESP-NOW** (since 18 Nov 2026); the node broadcasts until the first ACK, then unicasts to the gateway MAC and hops Wi-Fi channels after `ESPNOW_MISSES_BEFORE_HOP` unanswered messages. The Raspberry Pi 5 gateway has no ESP-NOW, so the transport moves to Wi-Fi UDP (decision D1 in [PLAN.md](PLAN.md)); the frame, ACK/retry and dedupe rules below stay the same. The original wired UART link was removed on 29 Nov 2026 (in git history).
+Defined in `shared/protocol/garage_protocol.h` (C, node) and `gateway-pi/garage_protocol.py` (Python, gateway); both are checked against `shared/protocol/test-vectors.json`.
+
+**Transport: Wi-Fi UDP** (from 29 Nov 2026), one frame per datagram. Node and gateway join the same hotspot.
+
+| What | Value |
+|---|---|
+| Gateway listens on | UDP **47000** (`GP_UDP_GATEWAY_PORT`) |
+| Node socket | UDP **47001** (`GP_UDP_NODE_PORT`); frames are sent from it and ACKs come back to it |
+| ACK | sent by the gateway to the address and port the frame came from |
+| Discovery beacon | gateway broadcasts `"SGGW"` + version (1 byte) + gateway port (uint16 LE), 7 bytes, to port 47001 every 2 s. The node learns the gateway IP from it. `GATEWAY_IP` in the node's `secrets.h` forces a fixed address |
+| Wi-Fi credentials | node `include/secrets.h` (git-ignored; template `secrets.example.h`) |
+
+Earlier transports: wired UART (16–18 Nov, removed), ESP-NOW to the ESP32-S3 gateway (18–29 Nov, replaced because the Pi has no ESP-NOW). Both are in git history.
 
 Verified on the bench, 18 Nov 2026 (node DOIT + old ESP32-S3 gateway, ESP-NOW channel 1): 22/22 test frames and 21/21 ultrasonic frames ACKed on the first try, `delivery=100.0%`, `lost=0`. A short run, not yet the repeated metric runs for the report.
 
@@ -27,11 +39,11 @@ Verified on the bench, 18 Nov 2026 (node DOIT + old ESP32-S3 gateway, ESP-NOW ch
 
 ### Rules
 - Node sends ULTRASONIC every 1 s and READINGS every 5 s (switches + periods in `sensor-node/include/config.h`).
-- After each send the node waits 100 ms for an ACK and resends the same frame (same SEQ) up to 3 more times.
+- After each send the node waits 150 ms for an ACK and resends the same frame (same SEQ) up to 3 more times. While the node has no Wi-Fi or no gateway yet, frames are counted as sent but undelivered, so the gap shows up as loss.
 - SEQ is one counter per node for all message types. The gateway ACKs every valid frame (duplicates too, since the first ACK may have been lost), drops a repeated SEQ, and counts SEQ gaps as lost frames. SEQ 0 after a higher SEQ = node reboot, not loss.
-- Code: node `sensor-node/src/link.cpp`. The old ESP32-S3 receiver (`gateway/src/node_link.cpp`) is kept under git tag `esp32s3-gateway` as the reference for the Python port.
+- Code: node `sensor-node/src/link.cpp`, gateway `gateway-pi/node_link.py`, simulated nodes `tools/fake_node.py` (see `gateway-pi/README.md`).
 
-Link check without sensors: set `FEATURE_LINK_TEST 1` (and `FEATURE_ULTRASONIC 0`) in the node's `config.h` to send a counting test pattern. The node's onboard LED flashes once per ACKed frame.
+Link check without sensors: set `FEATURE_LINK_TEST 1` (and `FEATURE_ULTRASONIC 0`) in the node's `config.h` to send a counting test pattern. The node's onboard LED flashes once per ACKed frame. Without the node board at all: `tools/fake_node.py`.
 
 Delivery rate (node `delivered a/b`, gateway `delivery=`) is the packet delivery metric for the report: repeat runs and record mean/min/max in `docs/test-plan.md`.
 

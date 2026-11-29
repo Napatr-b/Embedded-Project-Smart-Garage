@@ -15,6 +15,11 @@ secrets.h
 .vscode/ipch
 build/
 
+# Python
+__pycache__/
+.pytest_cache/
+.venv/
+
 # Node / dashboard
 node_modules/
 .vercel/

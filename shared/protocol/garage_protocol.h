@@ -27,6 +27,16 @@ extern "C" {
 #define GP_MAX_FRAME    (GP_HEADER_LEN + GP_MAX_PAYLOAD + GP_CRC_LEN)
 #define GP_MAX_NODES    8
 
+/* Wi-Fi UDP transport (node and Pi on the same hotspot). One frame per UDP datagram.
+ * The gateway listens on GP_UDP_GATEWAY_PORT and sends each ACK back to the address the frame came from.
+ * Discovery: the gateway broadcasts a beacon to GP_UDP_NODE_PORT every 2 s; nodes learn its IP from it,
+ * so no fixed IP is needed (phone hotspots can't reserve one).
+ * Beacon = "SGGW" + version (1 byte) + gateway port (uint16 LE) = 7 bytes. */
+#define GP_UDP_GATEWAY_PORT  47000
+#define GP_UDP_NODE_PORT     47001
+#define GP_BEACON_MAGIC      "SGGW"
+#define GP_BEACON_LEN        7
+
 typedef enum {
   GP_MSG_READINGS   = 0x01,
   GP_MSG_ULTRASONIC = 0x02,

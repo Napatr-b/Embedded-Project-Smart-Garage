@@ -1,96 +1,87 @@
 #include "link.h"
 #include <Arduino.h>
+#include <WiFi.h>
+#include <WiFiUdp.h>
 #include <string.h>
 #include "config.h"
 #include "garage_protocol.h"
 #include "pins.h"
-#include <WiFi.h>
-#include <esp_now.h>
-#include <esp_wifi.h>
+
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#error "Copy include/secrets.example.h to include/secrets.h and set your hotspot's Wi-Fi name and password"
+#endif
 
 /*
- * ESP-NOW transport for garage_protocol.h frames (node ID, SEQ, CRC16).
- * Only "send a frame" (tx_frame) and "wait for the ACK" (wait_for_ack) are transport-specific;
- * ACK/retry, SEQ and dedupe stay the same when the Wi-Fi UDP transport replaces this (PLAN.md D1).
+ * Wi-Fi UDP transport for garage_protocol.h frames (node ID, SEQ, CRC16), one frame per datagram.
+ *
+ * - The node joins the hotspot (WIFI_SSID) and opens one UDP socket on GP_UDP_NODE_PORT.
+ * - The gateway (Raspberry Pi) broadcasts a beacon to that port every 2 s; the node learns the
+ *   gateway's IP and port from it. GATEWAY_IP in secrets.h can force a fixed address instead.
+ * - Frames go to the gateway, which sends the ACK back to this socket. ACK/retry, SEQ and dedupe
+ *   are the same as before (E4); only tx_frame() and the receive side are transport-specific.
+ * The Wi-Fi driver reconnects by itself after the hotspot drops (robustness).
  */
 
+static WiFiUDP udp;
 static uint16_t seq = 0;            /* one counter for all message types: gateway counts gaps as loss */
 static LinkStats stats = {0, 0};
 static bool led_on = false;
 static uint32_t led_on_since = 0;
 
-static const uint8_t kBroadcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-static uint8_t gateway_mac[6];
-static bool gateway_known = false;   /* learned from the first ACK; until then we broadcast */
-static uint8_t channel = ESPNOW_FIRST_CHANNEL;
-static int misses_on_channel = 0;    /* messages with no ACK on the current channel */
+static IPAddress gateway_ip;
+static uint16_t gateway_port = GP_UDP_GATEWAY_PORT;
+static bool gateway_known = false;
+static bool wifi_was_up = false;
+static uint32_t last_gateway_log_ms = 0;
 
-/* Written by the Wi-Fi task (receive callback), read by loop(). One 32-bit word is written
- * atomically on the ESP32, so no lock is needed: bit 16 = "an ACK arrived", low 16 bits = its SEQ. */
-static volatile uint32_t ack_word = 0;
-static volatile bool mac_pending = false;
-static uint8_t pending_mac[6];
+static bool ack_seen = false;       /* set by drain_udp() when the ACK for ack_expect arrives */
+static uint16_t ack_expect = 0;
 
-/* Runs in the Wi-Fi task: keep it short. Validates the frame (CRC) and records the ACK. */
-static void on_espnow_recv(const uint8_t *mac, const uint8_t *data, int len) {
-  gp_parser_t p = {};
-  for (int i = 0; i < len; i++) {
-    if (gp_parser_feed(&p, data[i]) && gp_type(p.buf) == GP_MSG_ACK && gp_node_id(p.buf) == NODE_ID) {
-      if (!gateway_known && !mac_pending) {
-        memcpy(pending_mac, mac, 6);
-        mac_pending = true;
+/* Beacon = "SGGW" + version + gateway port (uint16 LE). See garage_protocol.h. */
+static bool handle_beacon(const uint8_t *buf, int n, IPAddress from) {
+  if (n != GP_BEACON_LEN || memcmp(buf, GP_BEACON_MAGIC, 4) != 0 || buf[4] != GP_VERSION) return false;
+  uint16_t port = (uint16_t)(buf[5] | (buf[6] << 8));
+  if (!gateway_known || gateway_ip != from || gateway_port != port) {
+    gateway_ip = from;
+    gateway_port = port;
+    gateway_known = true;
+    Serial.printf("[link] gateway found at %s:%u\n", gateway_ip.toString().c_str(), gateway_port);
+  }
+  return true;
+}
+
+/* Reads every waiting datagram: beacons update the gateway address, ACKs are matched to ack_expect.
+ * Each datagram holds one whole frame, so the parser starts fresh for every packet. */
+static void drain_udp() {
+  int size;
+  while ((size = udp.parsePacket()) > 0) {
+    uint8_t buf[GP_MAX_FRAME];
+    int n = udp.read(buf, sizeof(buf));
+    if (n <= 0) continue;
+    if (handle_beacon(buf, n, udp.remoteIP())) continue;
+    gp_parser_t p = {};
+    for (int i = 0; i < n; i++) {
+      if (gp_parser_feed(&p, buf[i]) && gp_type(p.buf) == GP_MSG_ACK && gp_node_id(p.buf) == NODE_ID &&
+          gp_seq(p.buf) == ack_expect) {
+        ack_seen = true;
       }
-      ack_word = (1u << 16) | gp_seq(p.buf);
     }
   }
 }
 
-static void add_peer(const uint8_t *mac) {
-  esp_now_peer_info_t peer = {};
-  memcpy(peer.peer_addr, mac, 6);
-  peer.channel = 0;                  /* 0 = whatever channel the radio is on now */
-  peer.ifidx = WIFI_IF_STA;
-  peer.encrypt = false;              /* TODO(E5): set a PMK/LMK from secrets.h */
-  if (!esp_now_is_peer_exist(mac)) esp_now_add_peer(&peer);
-}
-
-static void set_channel(uint8_t ch) {
-  channel = ch;
-  esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
-}
-
-static void espnow_begin() {
-  WiFi.mode(WIFI_STA);               /* radio on, but we never join a network */
-  WiFi.disconnect();
-  if (esp_now_init() != ESP_OK) {
-    Serial.println("[link] esp_now_init FAILED");
-    return;
-  }
-  esp_now_register_recv_cb(on_espnow_recv);
-  set_channel(ESPNOW_FIRST_CHANNEL);
-  add_peer(kBroadcast);
-  Serial.printf("[link] ESP-NOW ready, my MAC %s, starting on channel %u\n", WiFi.macAddress().c_str(),
-                channel);
-}
-
-/* The gateway sits on its Wi-Fi router's channel (or a fixed one with no router), which the node
- * can't know in advance. After a few unanswered messages we hop to the next channel; the first ACK
- * pins us there. */
-static void espnow_after_send(bool acked) {
-  if (acked) {
-    misses_on_channel = 0;
-    return;
-  }
-  if (++misses_on_channel < ESPNOW_MISSES_BEFORE_HOP) return;
-  misses_on_channel = 0;
-  gateway_known = false;             /* gateway may have moved: broadcast again until the next ACK */
-  uint8_t next = channel >= 13 ? 1 : channel + 1;
-  Serial.printf("[link] no gateway on channel %u, trying channel %u\n", channel, next);
-  set_channel(next);
-}
-
 void link_begin() {
-  espnow_begin();
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);              /* modem sleep delays incoming ACKs by up to ~100 ms */
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  udp.begin(GP_UDP_NODE_PORT);       /* receives beacons and ACKs; frames are sent from this port too */
+  if (strlen(GATEWAY_IP) > 0 && gateway_ip.fromString(GATEWAY_IP)) {
+    gateway_known = true;            /* fixed address from secrets.h: beacons can still update it */
+    Serial.printf("[link] using fixed gateway %s:%u\n", GATEWAY_IP, gateway_port);
+  }
+  Serial.printf("[link] joining Wi-Fi \"%s\" (2.4 GHz only)...\n", WIFI_SSID);
   if (PIN_LINK_LED >= 0) {
     pinMode(PIN_LINK_LED, OUTPUT);
     digitalWrite(PIN_LINK_LED, LOW);
@@ -112,28 +103,33 @@ void link_poll() {
     digitalWrite(PIN_LINK_LED, LOW);
     led_on = false;
   }
+  bool up = WiFi.status() == WL_CONNECTED;
+  if (up != wifi_was_up) {
+    wifi_was_up = up;
+    if (up)
+      Serial.printf("[link] Wi-Fi connected, IP %s, waiting for the gateway beacon\n",
+                    WiFi.localIP().toString().c_str());
+    else
+      Serial.println("[link] Wi-Fi lost, reconnecting...");
+  }
+  if (up) drain_udp();               /* pick up beacons between sends */
+  if (up && !gateway_known && millis() - last_gateway_log_ms >= 5000) {
+    last_gateway_log_ms = millis();
+    Serial.println("[link] no gateway beacon yet: is node_link.py running on the same hotspot?");
+  }
 }
 
 static void tx_frame(const uint8_t *frame, size_t n) {
-  esp_now_send(gateway_known ? gateway_mac : kBroadcast, frame, n);
+  udp.beginPacket(gateway_ip, gateway_port);
+  udp.write(frame, n);
+  udp.endPacket();
 }
 
-static bool wait_for_ack(uint16_t expect_seq) {
+static bool wait_for_ack() {
   uint32_t start = millis();
   while (millis() - start < ACK_TIMEOUT_MS) {
-    uint32_t w = ack_word;
-    if ((w >> 16) && (uint16_t)w == expect_seq) {
-      if (mac_pending) {             /* first ACK: switch from broadcast to unicast */
-        memcpy(gateway_mac, pending_mac, 6);
-        add_peer(gateway_mac);
-        gateway_known = true;
-        mac_pending = false;
-        Serial.printf("[link] gateway found on channel %u: %02X:%02X:%02X:%02X:%02X:%02X\n", channel,
-                      gateway_mac[0], gateway_mac[1], gateway_mac[2], gateway_mac[3], gateway_mac[4],
-                      gateway_mac[5]);
-      }
-      return true;
-    }
+    drain_udp();
+    if (ack_seen) return true;
     delay(1);
   }
   return false;
@@ -144,22 +140,26 @@ bool link_send(uint8_t type, const void *payload, uint8_t len, int *tries) {
   size_t n = gp_build_frame(frame, type, NODE_ID, seq, payload, len);
   if (!n) return false;
 
-  ack_word = 0;                            /* forget ACKs for older SEQs */
-
   bool acked = false;
   int attempt = 0;
-  /* The same SEQ is resent on retry, so the gateway can drop duplicates. */
-  for (; attempt <= MAX_RETRIES && !acked; attempt++) {
-    tx_frame(frame, n);
-    acked = wait_for_ack(seq);
+  if (WiFi.status() == WL_CONNECTED && gateway_known) {
+    drain_udp();                     /* drop late ACKs for older SEQs before we start waiting */
+    ack_expect = seq;
+    ack_seen = false;
+    /* The same SEQ is resent on retry, so the gateway can drop duplicates. */
+    for (; attempt <= MAX_RETRIES && !acked; attempt++) {
+      tx_frame(frame, n);
+      acked = wait_for_ack();
+    }
   }
+  /* Not connected yet: the frame counts as sent but undelivered, so the SEQ gap shows up as loss on
+   * the gateway, which is what the delivery-rate metric should report. */
 
   stats.sent++;
   if (acked) {
     stats.acked++;
     led_flash();
   }
-  espnow_after_send(acked);
   if (tries) *tries = attempt;
   seq++;
   return acked;

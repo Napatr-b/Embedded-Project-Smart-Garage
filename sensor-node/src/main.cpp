@@ -2,7 +2,7 @@
  * Smart Garage: Sensor Node firmware (ESP32 DOIT, Arduino)
  *
  * Each feature lives in its own file:
- *   link.cpp         link to the gateway (ESP-NOW): framing, ACK/retry (E4)
+ *   link.cpp         Wi-Fi UDP link to the gateway: framing, ACK/retry (E4)
  *   ultrasonic.cpp   HC-SR04 distance
  *   env_sensors.cpp  DHT22, LDR, ENS160 (stub), LED lighting
  * This file only schedules them. Turn features on/off in include/config.h.

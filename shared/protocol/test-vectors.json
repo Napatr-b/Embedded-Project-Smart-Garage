@@ -1,0 +1,13 @@
+{
+  "crc16_123456789": "29b1",
+  "frames": [
+    {"name": "ultrasonic node=1 seq=12 dist=1534mm", "hex": "a50102010c0003fe05000f53", "valid": true},
+    {"name": "ultrasonic node=1 seq=300 no echo", "hex": "a50102012c0103000001d1db", "valid": true},
+    {"name": "readings node=2 seq=65535 T=29.50 H=63.12 ldr=1820 eco2=540 tvoc=125 aqi=2 led=1", "hex": "a5010102ffff0c860ba8181c071c027d000201ae5e", "valid": true},
+    {"name": "readings node=3 seq=7 T=-1.25 H=40.00 ldr=4095 eco2=400 tvoc=0 aqi=1 led=0", "hex": "a501010307000c83ffa00fff0f9001000001006f21", "valid": true},
+    {"name": "ack node=1 seq=12", "hex": "a50180010c0000b56a", "valid": true},
+    {"name": "bad crc", "hex": "a50102010c0003fe05000fac", "valid": false},
+    {"name": "truncated", "hex": "a50102010c0003fe05000f", "valid": false},
+    {"name": "wrong version", "hex": "a50202010c0003fe05000f53", "valid": false}
+  ]
+}

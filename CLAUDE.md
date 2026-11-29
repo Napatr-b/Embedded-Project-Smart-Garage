@@ -17,7 +17,7 @@ Team project (Patr, Thanamas, bomxcopy). Miniature tabletop smart garage: a top-
 |---|---|
 | Gateway | Raspberry Pi 5, Python. USB webcam (Face Recognition), hall effect sensor (door closed), door servo, Wi-Fi → cloud |
 | Sensor Node | ESP32 DOIT DevKit, PlatformIO + Arduino. 1× HC-SR04 (car in the bay or not), DHT22/DHT11, LDR, ENS160, LED |
-| Link | Shared frame format in `shared/protocol/garage_protocol.h`. Transport to the Pi still to be decided (PLAN.md D1) |
+| Link | Shared frame format in `shared/protocol/garage_protocol.h`, over Wi-Fi UDP with a discovery beacon (`docs/protocol.md`) |
 | Door | Top-hinged flap (like a trapdoor): a servo mounted at the top swings the door outward to open. No rails. Servo on its own 5 V supply with shared ground |
 
 The previous ESP32-S3 gateway (`gateway/`, `camera-test/`) was removed on 29 Nov 2026. It is kept under the git tag `esp32s3-gateway` as a reference for porting (door state machine, command guard, node link receiver): `git show esp32s3-gateway:gateway/src/door_controller.cpp`.
@@ -38,12 +38,12 @@ The previous ESP32-S3 gateway (`gateway/`, `camera-test/`) was removed on 29 Nov
 
 ```
 sensor-node/    ESP32 DOIT node (PlatformIO + Arduino): link, ultrasonic, env_sensors
-shared/protocol garage_protocol.h: frame, CRC16, parser
+shared/protocol garage_protocol.h: frame, CRC16, parser, UDP ports; test-vectors.json for the Python side
 supabase/       PostgreSQL migrations
 dashboard/      React + Vite web app + parking API (Vercel)
 cloud/          MQTT / LINE notes
-tools/          local MQTT test broker, contract sync
+gateway-pi/     Raspberry Pi gateway (Python): node_link.py, garage_protocol.py, tests/
+tools/          fake_node.py (simulated nodes), local MQTT test broker, contract sync
 docs/           handoff, plan, protocol, pin map, test plan, proposal
 ```
 
-A `gateway-pi/` folder for the Raspberry Pi gateway is planned (see PLAN.md).

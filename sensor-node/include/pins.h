@@ -1,6 +1,6 @@
 #pragma once
 /* Sensor node pins: PROVISIONAL, see docs/pin-map.md.
- * GPIO34-39 are input-only (good for LDR on ADC1). Avoid ADC2 pins: they can't be used while Wi-Fi is on (OTA/E6). */
+ * GPIO34-39 are input-only (good for LDR on ADC1). Avoid ADC2 pins for analog reads: they can't be used while Wi-Fi is on. */
 #define PIN_LINK_LED  2    /* onboard blue LED on the DOIT DevKit: flashes once per ACKed frame. -1 = off */
 #define PIN_DHT       4
 #define PIN_LDR       34
