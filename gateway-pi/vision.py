@@ -1,0 +1,213 @@
+"""Webcam Face Recognition for the entrance (rubric M4): YuNet detection + SFace embedding, on the Pi CPU.
+
+Two threads, so a slow recognition pass never blocks the node link or the door:
+- camera thread: keeps only the newest frame (no backlog when processing is slower than the camera)
+- vision thread: detects faces on a small copy, recognises the largest face, and feeds VisitDecider
+
+VisitDecider turns per-frame results into one decision per visit: RECOGNIZED when 3 of the last 5 frames
+with a face match the same enrolled person, UNKNOWN when 5 face frames give no such match. Single frames
+are noisy (docs/test-plan.md: ~80 % of the enrolled member's frames pass the 0.37 threshold), voting is not.
+"""
+
+from __future__ import annotations
+
+import glob
+import logging
+import os
+import threading
+import time
+from collections import Counter, deque
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Deque, Dict, List, Optional, Sequence, Tuple
+
+import cv2
+import numpy as np
+
+log = logging.getLogger("vision")
+
+HERE = Path(__file__).resolve().parent
+DET_MODEL = HERE / "models" / "face_detection_yunet_2023mar.onnx"
+REC_MODEL = HERE / "models" / "face_recognition_sface_2021dec.onnx"
+FACES_DIR = HERE / "faces"
+
+FRAME_W, FRAME_H = 1280, 720
+DETECT_W, DETECT_H = 320, 180  # detection on a small copy: same settings as the bench tests
+SCALE = FRAME_W / DETECT_W
+
+FrameResult = Optional[Tuple[Optional[str], float]]  # None = no face; else (enrolled name or None, best score)
+Decision = Tuple[str, Optional[str], float]  # ("RECOGNIZED" | "UNKNOWN", name, best score)
+
+
+@dataclass(frozen=True)
+class VisionConfig:
+    threshold: float = 0.37  # chosen in docs/test-plan.md (29 Nov bench results)
+    window: int = 5
+    need: int = 3
+    absent_s: float = 3.0  # no face for this long = the visit is over
+    camera: int = 0
+
+    @staticmethod
+    def from_env(env: Dict[str, str]) -> "VisionConfig":
+        return VisionConfig(
+            threshold=float(env.get("VISION_THRESHOLD", "0.37")),
+            camera=int(env.get("VISION_CAMERA", "0")),
+        )
+
+
+class VisitDecider:
+    """One decision per visit from noisy per-frame results. Pure logic (no camera), so it is unit-tested."""
+
+    def __init__(self, window: int = 5, need: int = 3, absent_s: float = 3.0) -> None:
+        self.window, self.need, self.absent_s = window, need, absent_s
+        self._frames: Deque[Tuple[Optional[str], float]] = deque(maxlen=window)
+        self._last_face = -1e9
+        self.decided = False
+
+    def update(self, now: float, result: FrameResult) -> Optional[Decision]:
+        if result is None:
+            if now - self._last_face > self.absent_s:
+                self._frames.clear()
+                self.decided = False  # visit over: the next face starts a new one
+            return None
+        self._last_face = now
+        if self.decided:
+            return None
+        self._frames.append(result)
+        names = Counter(name for name, _ in self._frames if name is not None)
+        if names:
+            name, count = names.most_common(1)[0]
+            if count >= self.need:
+                self.decided = True
+                return "RECOGNIZED", name, max(s for n, s in self._frames if n == name)
+        if len(self._frames) == self.window:
+            self.decided = True
+            return "UNKNOWN", None, max(s for _, s in self._frames)
+        return None
+
+
+class FaceRecognizer:
+    """YuNet + SFace with the enrolled embeddings from gateway-pi/faces/*.npy (made by enroll.py)."""
+
+    def __init__(self, threshold: float, faces_dir: Path = FACES_DIR) -> None:
+        for model in (DET_MODEL, REC_MODEL):
+            if not model.exists():
+                raise SystemExit(f"Missing {model}: see gateway-pi/README.md for the download commands")
+        self.threshold = threshold
+        self.detector = cv2.FaceDetectorYN.create(str(DET_MODEL), "", (DETECT_W, DETECT_H), score_threshold=0.8)
+        self.recognizer = cv2.FaceRecognizerSF.create(str(REC_MODEL), "")
+        self.known: Dict[str, np.ndarray] = {
+            os.path.basename(p)[:-4]: np.load(p).flatten() for p in glob.glob(str(faces_dir / "*.npy"))
+        }
+        if not self.known:
+            log.warning("nobody enrolled in %s: every face will be UNKNOWN (run enroll.py)", faces_dir)
+        else:
+            log.info("enrolled: %s", ", ".join(sorted(self.known)))
+
+    def process(self, frame: np.ndarray) -> Tuple[FrameResult, List[Tuple[float, float, float, float]]]:
+        """Returns (result for the largest face, all face boxes in full-frame pixels)."""
+        _, faces = self.detector.detect(cv2.resize(frame, (DETECT_W, DETECT_H)))
+        if faces is None or len(faces) == 0:
+            return None, []
+        faces = faces.copy()
+        faces[:, :14] *= SCALE  # box + 5 landmarks back to full-frame coordinates
+        boxes = [tuple(map(float, f[:4])) for f in faces]
+        largest = max(faces, key=lambda f: f[2] * f[3])  # the person closest to the door
+        feat = self.recognizer.feature(self.recognizer.alignCrop(frame, largest)).flatten()
+        feat /= np.linalg.norm(feat)
+        if not self.known:
+            return (None, 0.0), boxes
+        name, score = max(((n, float(feat @ e)) for n, e in self.known.items()), key=lambda x: x[1])
+        return ((name if score >= self.threshold else None), score), boxes
+
+
+class Camera:
+    """Reads the webcam on its own thread and keeps only the newest frame."""
+
+    def __init__(self, index: int = 0) -> None:
+        self.cap = cv2.VideoCapture(index, cv2.CAP_V4L2)
+        self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, FRAME_W)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, FRAME_H)
+        if not self.cap.isOpened():
+            raise SystemExit(f"Could not open /dev/video{index}")
+        self._lock = threading.Lock()
+        self._frame: Optional[np.ndarray] = None
+        self._seq = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="camera", daemon=True)
+
+    def start(self) -> "Camera":
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=2)
+        self.cap.release()
+
+    def _loop(self) -> None:
+        failures = 0
+        while not self._stop.is_set():
+            ok, frame = self.cap.read()
+            if not ok or frame is None:  # e.g. a corrupt MJPG frame, or the webcam was unplugged
+                failures += 1
+                if failures % 50 == 1:
+                    log.warning("camera read failed (%d in a row)", failures)
+                time.sleep(0.02)
+                continue
+            failures = 0
+            with self._lock:
+                self._frame, self._seq = frame, self._seq + 1
+
+    def latest(self, after_seq: int) -> Tuple[Optional[np.ndarray], int]:
+        """Returns a frame newer than after_seq, or (None, after_seq) if there is none yet."""
+        with self._lock:
+            if self._seq == after_seq:
+                return None, after_seq
+            return self._frame, self._seq
+
+
+DecisionHandler = Callable[[Decision, np.ndarray, Sequence[Tuple[float, float, float, float]]], None]
+
+
+class Vision:
+    """Vision thread: camera frames -> FaceRecognizer -> VisitDecider -> on_decision(decision, frame, boxes)."""
+
+    def __init__(self, cfg: VisionConfig, on_decision: DecisionHandler) -> None:
+        self.cfg = cfg
+        self.on_decision = on_decision
+        self.recognizer = FaceRecognizer(cfg.threshold)
+        self.decider = VisitDecider(cfg.window, cfg.need, cfg.absent_s)
+        self.camera = Camera(cfg.camera)
+        self.frames = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="vision", daemon=True)
+
+    def start(self) -> "Vision":
+        self.camera.start()
+        self._thread.start()
+        log.info("watching the entrance (threshold %.2f, %d of %d frames to decide)",
+                 self.cfg.threshold, self.cfg.need, self.cfg.window)
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=2)
+        self.camera.stop()
+
+    def _loop(self) -> None:
+        seq = 0
+        while not self._stop.is_set():
+            frame, seq = self.camera.latest(seq)
+            if frame is None:
+                time.sleep(0.005)
+                continue
+            self.frames += 1
+            result, boxes = self.recognizer.process(frame)
+            decision = self.decider.update(time.monotonic(), result)
+            if decision:
+                try:
+                    self.on_decision(decision, frame, boxes)
+                except Exception:  # a failing handler must not stop face recognition
+                    log.exception("decision handler failed")

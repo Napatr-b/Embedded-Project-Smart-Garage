@@ -1,11 +1,19 @@
 # Raspberry Pi 5 gateway
 
-Python, standard library only so far. Runs on the Pi (Raspberry Pi OS 64-bit) and, for testing, on any laptop.
+Python: standard library, plus OpenCV (`python3-opencv`) for the camera parts. Runs on the Pi (Raspberry Pi OS 64-bit) and, for testing, on any laptop.
 
 | File | What it does |
 |---|---|
 | `garage_protocol.py` | Node frame format (same bytes as `shared/protocol/garage_protocol.h`), payload decoding, discovery beacon |
 | `node_link.py` | Receives node frames over Wi-Fi UDP, ACKs, drops duplicates, counts loss, tracks online/offline, broadcasts the discovery beacon |
+| `gateway.py` | The gateway app: node link + parking + Face Recognition with snapshots, each on its own thread. Door and MQTT get added here |
+| `parking.py` | Bay occupancy from the ultrasonic (hysteresis) → parking events → `POST /api/parking` |
+| `vision.py` | Webcam thread + YuNet/SFace recognition + `VisitDecider` (3 of 5 frames, one decision per visit) |
+| `snapshots.py` | One JPEG per visit with the face box → `POST /api/snapshot` → Supabase Storage, returns a signed `imageUrl` |
+| `outbox.py` | SQLite store-and-forward + background uploader with retry (E4), shared by parking and snapshots |
+| `cloud_api.py` | `.env` settings and HTTPS calls to the Vercel API with the device token |
+| `enroll.py`, `*_check.py` | Enroll a face; bench checks for the camera, detection and recognition (docs/test-plan.md) |
+| `.env.example` | Settings template. Copy to `.env` on the Pi (git-ignored) |
 | `tests/` | pytest: frames checked against `shared/protocol/test-vectors.json` (made by the C code), tracker logic, end-to-end UDP with simulated loss |
 
 ## Test without the sensor node board
@@ -30,6 +38,38 @@ On Windows, allow Python through the firewall when asked (private networks), or 
 4. Scalability demo: real node 1 plus `python3 tools/fake_node.py` (nodes 2 and 3) at the same time.
 
 If the node never finds the gateway, the hotspot may block broadcasts. Use `--beacon-to <subnet broadcast>` (e.g. `172.20.10.15` on an iPhone hotspot), or set `GATEWAY_IP` in the node's `secrets.h`.
+
+## Cloud: parking events and face snapshots
+
+The Pi never holds the Supabase secret key. It calls the dashboard API on Vercel with a device token, and the API writes to Supabase ([parking-mvp.md](../docs/parking-mvp.md)).
+
+| Pi sends | API | Stored in Supabase |
+|---|---|---|
+| Bay OCCUPIED / VACANT | `POST /api/parking` (JSON) | `garage_events` (`OCCUPANCY_CHANGED`) |
+| One photo per face visit | `POST /api/snapshot` (raw JPEG, metadata in `X-*` headers) | private `snapshots` bucket + `garage_events` (`FACE_RECOGNIZED` / `FACE_UNKNOWN`, `image_path`, `face_name`, `face_score`). The reply has a signed `imageUrl` (7 days) |
+
+Setup, once:
+
+1. Supabase (whoever has access): run `supabase/migrations/20261130000000_face_snapshots.sql` in the SQL Editor. It adds the face columns and the private `snapshots` bucket.
+2. Vercel: redeploy so `api/snapshot.js` goes live. It uses the same `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `PARKING_GATEWAY_ID` and `PARKING_DEVICE_TOKEN` as `/api/parking`; nothing new to set.
+3. Pi: `cp gateway-pi/.env.example gateway-pi/.env`, set `API_BASE_URL` (`https://<app>.vercel.app`) and `API_DEVICE_TOKEN` (same value as `PARKING_DEVICE_TOKEN` on Vercel).
+
+Check each part on its own, then run everything:
+
+```
+python3 gateway-pi/parking.py --test occupied            # expect: result: sent, HTTP 201
+python3 gateway-pi/snapshots.py --test gateway-pi/test_face.jpg   # expect: HTTP 201 and an imageUrl
+python3 gateway-pi/gateway.py                            # node link + parking + camera
+python3 gateway-pi/gateway.py --no-camera                # without the webcam
+```
+
+With the camera on, a face that stays in view gives one log line per visit (`face at the entrance: patr` or `UNKNOWN`) and one uploaded snapshot. The next snapshot for the same person needs them to leave the view for 3 s.
+
+Offline test (E4): turn off mobile data on the hotspot, make a visit and change the bay state, turn data back on. Items wait in `gateway-pi/data/outbox.db` and are sent oldest first.
+
+Parking thresholds default to 60 / 80 cm. Measure the distance with the car in and out of the model's bay and set `PARKING_OCCUPIED_MM` / `PARKING_VACANT_MM` in `.env`.
+
+Privacy: photos are people's faces. The bucket is private, links expire after 7 days, and `gateway-pi/faces/`, `gateway-pi/data/` and test photos are git-ignored. Delete old photos from the bucket after the project.
 
 ## Tests
 

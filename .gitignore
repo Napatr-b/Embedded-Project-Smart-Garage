@@ -49,3 +49,6 @@ gateway-pi/test_*.jpg
 gateway-pi/faces/
 gateway-pi/models/face_recognition_sface_2021dec.onnx
 
+
+# Pi gateway runtime data (SQLite outbox)
+gateway-pi/data/

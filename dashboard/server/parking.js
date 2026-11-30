@@ -5,7 +5,7 @@ const id = /^[a-zA-Z0-9_-]{1,128}$/;
 const iso = /^(\d{4}-\d{2}-\d{2})(T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(\d{1,6}))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 const eventType = 'OCCUPANCY_CHANGED';
 
-function normalizeTime(value) {
+export function normalizeTime(value) {
   const match = typeof value === 'string' && iso.exec(value);
   if (!match) return null;
   const [, date, time, fraction = '', zone] = match;
