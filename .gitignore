@@ -39,3 +39,13 @@ local-test/
 tmp/
 *.log
 .vscode/
+
+gateway/sdkconfig.*
+!gateway/sdkconfig.defaults
+gateway/dependencies.lock
+
+#raspberrypi test
+gateway-pi/test_*.jpg
+gateway-pi/faces/
+gateway-pi/models/face_recognition_sface_2021dec.onnx
+
