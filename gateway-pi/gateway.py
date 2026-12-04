@@ -4,7 +4,7 @@ Wires the parts together, each on its own thread:
 - node link (UDP from the sensor nodes) -> parking events -> /api/parking -> Supabase
 - webcam -> Face Recognition -> one snapshot per visit -> /api/snapshot -> Supabase Storage
 - MQTT over TLS (if MQTT_HOST is set): live telemetry/status/events to the dashboard, commands back
-The door controller will be added here as it is ported.
+- door: servo + hall sensor (door.py). An enrolled face opens it; Open/Close/Stop from the dashboard
 
     python3 gateway-pi/gateway.py              # everything
     python3 gateway-pi/gateway.py --no-camera  # without the webcam / Face Recognition
@@ -21,6 +21,7 @@ from typing import Optional
 
 import garage_protocol as gp
 from cloud_api import DEFAULT_ENV, ApiConfig, clock_synced, load_env
+from door import CLOSED, DoorConfig, DoorService
 from mqtt_link import MqttConfig, MqttLink, Telemetry
 from node_link import NodeLinkServer
 from parking import ParkingConfig, ParkingService
@@ -76,14 +77,48 @@ def main() -> None:
     synced = wait_for_clock()
     stoppers = []
 
-    # MQTT first, so the other parts can publish to it. The contract says: no live data or remote commands
-    # until the clock is synced (stale timestamps would be rejected by the dashboard anyway).
     telemetry = Telemetry()
     mqtt: Optional[MqttLink] = None
+    vision = None
+
+    # Door first (it is started later, once the camera can watch the doorway).
+    dcfg = DoorConfig.from_env(env)
+
+    def doorway_blocked(door_moving: bool) -> bool:
+        return vision.doorway_blocked(door_moving) if vision else False  # --no-camera: no interlock
+
+    def door_ack(cid: str, status: str, reason) -> None:
+        if mqtt:
+            mqtt.ack(cid, status, reason)
+
+    def door_event(type_: str, message: str) -> None:
+        if mqtt:
+            mqtt.event(type_, message)
+            mqtt.publish_telemetry()  # show the new door state right away, not at the next heartbeat
+
+    door = DoorService(dcfg, doorway_blocked, door_ack, door_event)
+    stoppers.append(door.stop)
+
+    def door_fields() -> dict:
+        d = door.door
+        closed = d.door_closed()
+        return {
+            "door": None if d.state == "Unknown" else d.state,
+            "doorClosed": closed,
+            "positionConfirmed": d.state == CLOSED and closed is True,
+            "commandId": d.command_id,
+            "commandedServoAngle": None if d.angle is None else round(d.angle, 1),
+            "actuatorEnabled": dcfg.enabled and dcfg.driver != "sim",
+        }
+
+    telemetry.live = door_fields
+
+    # MQTT next, so the other parts can publish to it. The contract says: no live data or remote commands
+    # until the clock is synced (stale timestamps would be rejected by the dashboard anyway).
     mcfg = MqttConfig.from_env(env)
     if mcfg and synced:
-        mqtt = MqttLink(mcfg, telemetry).start()
-        stoppers.append(mqtt.stop)
+        mqtt = MqttLink(mcfg, telemetry, on_command=door.door.request, simulated=dcfg.driver == "sim").start()
+        stoppers.insert(0, mqtt.stop)
     elif mcfg:
         log.warning("MQTT not started: clock not synced")
     else:
@@ -113,7 +148,6 @@ def main() -> None:
     link = NodeLinkServer(on_message=on_message, beacon_to=beacon_to).start()
     stoppers.insert(0, link.stop)
 
-    vision = None
     if not args.no_camera:
         # Imported here so the gateway still runs on a machine without OpenCV when --no-camera is used.
         from snapshots import RECOGNIZED, UNKNOWN, SnapshotService, encode_snapshot
@@ -135,12 +169,15 @@ def main() -> None:
             kind, name, score = decision
             label = name if kind == "RECOGNIZED" else "UNKNOWN"
             log.info("face at the entrance: %s (score %.3f)", label, score)
-            # Door control goes here later: open for RECOGNIZED, alert for UNKNOWN (M4 closed loop).
+            if kind == "RECOGNIZED" and door.door.face_recognized(name):  # M4 closed loop: face -> door
+                log.info("door opening for %s", name)
             snapshots.submit(RECOGNIZED if kind == "RECOGNIZED" else UNKNOWN, name, score,
                              encode_snapshot(frame, boxes, label))
 
         vision = Vision(VisionConfig.from_env(env), on_decision).start()
         stoppers.insert(0, vision.stop)
+
+    door.start()
 
     try:
         last_frames, last_t = 0, time.monotonic()
@@ -153,6 +190,8 @@ def main() -> None:
                 last_frames, last_t = vision.frames, now
             if mqtt:
                 log.info("mqtt: %s", "connected" if mqtt.connected.is_set() else "NOT connected")
+            if dcfg.enabled:
+                log.info("door: %s, hall %s", door.door.state, door.door.door_closed())
     except KeyboardInterrupt:
         pass
     finally:

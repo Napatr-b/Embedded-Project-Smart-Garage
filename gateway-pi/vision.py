@@ -42,6 +42,8 @@ Decision = Tuple[str, Optional[str], float]  # ("RECOGNIZED" | "UNKNOWN", name, 
 @dataclass(frozen=True)
 class VisionConfig:
     threshold: float = 0.37  # chosen in docs/test-plan.md (29 Nov bench results)
+    motion_threshold: float = 6.0  # mean pixel change (0-255) on a small grey frame that counts as movement
+    blocked_hold_s: float = 2.0  # the doorway stays "blocked" this long after the last face or movement
     window: int = 5
     need: int = 3
     absent_s: float = 3.0  # no face for this long = the visit is over
@@ -51,6 +53,7 @@ class VisionConfig:
     def from_env(env: Dict[str, str]) -> "VisionConfig":
         return VisionConfig(
             threshold=float(env.get("VISION_THRESHOLD", "0.37")),
+            motion_threshold=float(env.get("VISION_MOTION_THRESHOLD", "6")),
             camera=int(env.get("VISION_CAMERA", "0")),
         )
 
@@ -125,10 +128,8 @@ class Camera:
     """Reads the webcam on its own thread and keeps only the newest frame."""
 
     def __init__(self, index: int = 0) -> None:
-        self.cap = cv2.VideoCapture(index, cv2.CAP_V4L2)
-        self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, FRAME_W)
-        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, FRAME_H)
+        self.index = index
+        self._open()
         if not self.cap.isOpened():
             raise SystemExit(f"Could not open /dev/video{index}")
         self._lock = threading.Lock()
@@ -146,14 +147,28 @@ class Camera:
         self._thread.join(timeout=2)
         self.cap.release()
 
+    def _open(self) -> None:
+        self.cap = cv2.VideoCapture(self.index, cv2.CAP_V4L2)
+        self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, FRAME_W)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, FRAME_H)
+
     def _loop(self) -> None:
         failures = 0
         while not self._stop.is_set():
-            ok, frame = self.cap.read()
-            if not ok or frame is None:  # e.g. a corrupt MJPG frame, or the webcam was unplugged
+            try:
+                ok, frame = self.cap.read()
+            except cv2.error:  # a corrupt MJPG frame can make OpenCV raise instead of returning False
+                ok, frame = False, None
+            if not ok or frame is None:  # corrupt frame, or the webcam was unplugged
                 failures += 1
                 if failures % 50 == 1:
                     log.warning("camera read failed (%d in a row)", failures)
+                if failures % 100 == 0:  # ~2 s of failures: reopen the camera (e.g. after a USB hiccup)
+                    log.warning("reopening the camera")
+                    self.cap.release()
+                    time.sleep(0.5)
+                    self._open()
                 time.sleep(0.02)
                 continue
             failures = 0
@@ -171,6 +186,37 @@ class Camera:
 DecisionHandler = Callable[[Decision, np.ndarray, Sequence[Tuple[float, float, float, float]]], None]
 
 
+class DoorwayWatch:
+    """Is anyone in the doorway? Any face, or movement between frames, keeps it "blocked" for a short hold
+    time. This is the closing interlock (design review issue 1): a person with their back turned, a hand or
+    the car have no face but still move. Pure logic on small grey frames, unit-tested."""
+
+    def __init__(self, motion_threshold: float, hold_s: float) -> None:
+        self.motion_threshold, self.hold_s = motion_threshold, hold_s
+        self._prev: Optional[np.ndarray] = None
+        self.last_seen = -1e9  # last face or movement
+        self.last_face = -1e9
+        self.last_frame = -1e9
+
+    def update(self, now: float, frame: np.ndarray, face: bool) -> float:
+        small = cv2.GaussianBlur(cv2.cvtColor(cv2.resize(frame, (80, 45)), cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        motion = 0.0 if self._prev is None else float(cv2.absdiff(small, self._prev).mean())
+        self._prev = small
+        self.last_frame = now
+        if face:
+            self.last_face = now
+        if face or motion >= self.motion_threshold:
+            self.last_seen = now
+        return motion
+
+    def blocked(self, now: float, faces_only: bool = False) -> bool:
+        """faces_only: while the door itself is moving it may be in the picture, so its own movement must
+        not count; only faces do. No recent frame (camera stalled) is always blocked: if we cannot see,
+        we do not close."""
+        seen = self.last_face if faces_only else self.last_seen
+        return now - seen < self.hold_s or now - self.last_frame > self.hold_s
+
+
 class Vision:
     """Vision thread: camera frames -> FaceRecognizer -> VisitDecider -> on_decision(decision, frame, boxes)."""
 
@@ -179,6 +225,7 @@ class Vision:
         self.on_decision = on_decision
         self.recognizer = FaceRecognizer(cfg.threshold)
         self.decider = VisitDecider(cfg.window, cfg.need, cfg.absent_s)
+        self.doorway = DoorwayWatch(cfg.motion_threshold, cfg.blocked_hold_s)
         self.camera = Camera(cfg.camera)
         self.frames = 0
         self._stop = threading.Event()
@@ -196,6 +243,9 @@ class Vision:
         self._thread.join(timeout=2)
         self.camera.stop()
 
+    def doorway_blocked(self, door_moving: bool = False) -> bool:
+        return self.doorway.blocked(time.monotonic(), faces_only=door_moving)
+
     def _loop(self) -> None:
         seq = 0
         while not self._stop.is_set():
@@ -204,8 +254,14 @@ class Vision:
                 time.sleep(0.005)
                 continue
             self.frames += 1
-            result, boxes = self.recognizer.process(frame)
-            decision = self.decider.update(time.monotonic(), result)
+            now = time.monotonic()
+            try:
+                result, boxes = self.recognizer.process(frame)
+                self.doorway.update(now, frame, result is not None)
+            except cv2.error:  # one bad frame must not stop Face Recognition for the rest of the run
+                log.exception("vision failed on one frame, skipping it")
+                continue
+            decision = self.decider.update(now, result)
             if decision:
                 try:
                     self.on_decision(decision, frame, boxes)

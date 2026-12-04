@@ -136,7 +136,7 @@ class CommandGuard:
 class Telemetry:
     """Latest value of each telemetry field with the time it was set. Stale values are sent as null."""
 
-    FIELDS = ("door", "occupied", "distanceCm", "temperature", "humidity", "ldrRaw", "ledOn",
+    FIELDS = ("door", "doorClosed", "occupied", "distanceCm", "temperature", "humidity", "ldrRaw", "ledOn",
               "aqi", "tvocPpb", "eco2Ppm", "commandedServoAngle")
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
@@ -146,6 +146,8 @@ class Telemetry:
         self.command_id: Optional[str] = None
         self.position_confirmed = False
         self.actuator_enabled = False
+        # Live fields read at publish time (the door controller), never stale: they describe "now".
+        self.live: Optional[Callable[[], Dict[str, object]]] = None
 
     def update(self, **fields: object) -> None:
         now = self.clock()
@@ -164,6 +166,8 @@ class Telemetry:
             }
         out.update(commandId=self.command_id, positionConfirmed=self.position_confirmed,
                    actuatorEnabled=self.actuator_enabled)
+        if self.live:
+            out.update(self.live())
         return out
 
 
@@ -175,10 +179,11 @@ def reject_no_door(command_id: str, action: str) -> Tuple[str, Optional[str]]:
 
 
 class MqttLink:
-    def __init__(self, cfg: MqttConfig, telemetry: Telemetry, on_command: CommandHandler = reject_no_door) -> None:
+    def __init__(self, cfg: MqttConfig, telemetry: Telemetry, on_command: CommandHandler = reject_no_door,
+                 simulated: bool = False) -> None:
         import paho.mqtt.client as mqtt  # imported here so the rest of the gateway runs without paho
 
-        self.cfg, self.telemetry, self.on_command = cfg, telemetry, on_command
+        self.cfg, self.telemetry, self.on_command, self.simulated = cfg, telemetry, on_command, simulated
         self.guard = CommandGuard(cfg.device_id)
         self.connected = threading.Event()
         self._stop = threading.Event()
@@ -206,7 +211,7 @@ class MqttLink:
     def _envelope(self, **fields: object) -> Dict[str, object]:
         msg: Dict[str, object] = {
             "schemaVersion": contract.SCHEMA_VERSION, "deviceId": self.cfg.device_id,
-            "timestamp": utc_iso(), "timeSynced": True, "simulatedHardware": False,
+            "timestamp": utc_iso(), "timeSynced": True, "simulatedHardware": self.simulated,
         }
         msg.update(fields)
         return msg
@@ -270,6 +275,10 @@ class MqttLink:
             fields["imageUrl"] = image_url
         self._publish("event", self._envelope(**fields))
 
+    def publish_telemetry(self) -> None:
+        """Send a telemetry snapshot now (e.g. right after the door changes state), besides the heartbeat."""
+        self._publish("telemetry", self._envelope(**self.telemetry.snapshot()))
+
     def _publish_status(self) -> None:
         self._publish("status", self._envelope(online=True), retain=True)
 
@@ -281,4 +290,4 @@ class MqttLink:
     def _heartbeat_loop(self) -> None:
         while not self._stop.wait(contract.HEARTBEAT_MS / 1000):
             self._publish_status()
-            self._publish("telemetry", self._envelope(**self.telemetry.snapshot()))
+            self.publish_telemetry()

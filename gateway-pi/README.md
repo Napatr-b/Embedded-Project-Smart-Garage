@@ -6,9 +6,10 @@ Python: standard library, plus OpenCV (`python3-opencv`) for the camera parts. R
 |---|---|
 | `garage_protocol.py` | Node frame format (same bytes as `shared/protocol/garage_protocol.h`), payload decoding, discovery beacon |
 | `node_link.py` | Receives node frames over Wi-Fi UDP, ACKs, drops duplicates, counts loss, tracks online/offline, broadcasts the discovery beacon |
-| `gateway.py` | The gateway app: node link + parking + Face Recognition with snapshots, each on its own thread. Door and MQTT get added here |
+| `gateway.py` | The gateway app: node link, parking, Face Recognition with snapshots, MQTT and the door, each on its own thread |
+| `door.py` | Door state machine (Closed / Opening / Open / Closing / Stopped / Fault), slow servo ramp, hall confirmation, doorway interlock, auto-close; servo and hall drivers |
 | `parking.py` | Bay occupancy from the ultrasonic (hysteresis) → parking events → `POST /api/parking` |
-| `vision.py` | Webcam thread + YuNet/SFace recognition + `VisitDecider` (3 of 5 frames, one decision per visit) |
+| `vision.py` | Webcam thread + YuNet/SFace recognition + `VisitDecider` (3 of 5 frames, one decision per visit) + `DoorwayWatch` (movement or a face = doorway busy) |
 | `snapshots.py` | One JPEG per visit with the face box → `POST /api/snapshot` → Supabase Storage, returns a signed `imageUrl` |
 | `outbox.py` | SQLite store-and-forward + background uploader with retry (E4), shared by parking and snapshots |
 | `mqtt_link.py` | MQTT over TLS to the broker: status (+ Last Will), telemetry snapshot every 3 s, events, and commands checked by `CommandGuard` with acks |
@@ -85,6 +86,22 @@ Broker: HiveMQ Cloud (free Serverless). The Pi connects with MQTT over TLS on po
 What the gateway publishes: `status` (retained, online:true every 3 s; the broker publishes the Last Will online:false if the Pi drops), `telemetry` (distance, occupancy, environment from node 1; anything older than 15 s is sent as null), `event` (`FACE_MATCHED` / `FACE_UNKNOWN` with `imageUrl` once the photo is stored, `OCCUPANCY_CHANGED`).
 
 Commands: each one gets `received`, then `rejected` with a reason, until the door controller is added (`actuator_disabled_no_wiring_or_feedback`). Retained, stale (older than 8 s), future, duplicate, replayed and wrong-device commands are always rejected.
+
+## Door (servo + hall sensor)
+
+Wiring ([pin-map.md](../docs/pin-map.md)): servo signal → GPIO18 (pin 12), servo power from its **own 5 V supply**, servo GND **and** supply GND to a Pi GND pin. Hall sensor output → GPIO17 (pin 11), the Pi's internal pull-up keeps it at 3.3 V; never pull it up to 5 V.
+
+1. Hardware PWM (no jitter): add `dtoverlay=pwm,pin=18,func=2` to `/boot/firmware/config.txt` and reboot. Without it, use `DOOR_SERVO_DRIVER=gpiozero`.
+2. In `.env`: `DOOR_SERVO_DRIVER=hardware`, then find the angles: start with `DOOR_CLOSED_ANGLE=0`, `DOOR_OPEN_ANGLE=90` and adjust until the flap hangs closed at one and is fully open at the other.
+3. `python3 gateway-pi/gateway.py`: at start the door "homes" (servo to the closed angle) and the log shows `door: Closed, hall True`. If it says `hall False` with the door shut, the magnet is too far from the sensor or the output is not low with the magnet near.
+
+How it behaves:
+- An enrolled face opens it (one decision per visit). Open / Close / Stop on the dashboard send commands; each gets `received`, `accepted`, then `completed` (or `rejected` with a reason).
+- The servo moves over `DOOR_TRAVEL_S` (slow on purpose). Closed is only reported after the hall sensor confirms it; no confirmation within the movement timeout (6 s) = **Fault**, and motion commands are refused until the gateway restarts.
+- It closes by itself after `DOOR_AUTO_CLOSE_S`, but not while the camera sees movement or a face. A face appearing while it closes makes it open again. If the camera stalls, it does not close.
+- Stopping the gateway (Ctrl + C) or a crash turns the servo off and gravity closes the flap: keep hands clear.
+
+Without wiring, `DOOR_SERVO_DRIVER=sim` runs a pretend door so the dashboard buttons can be tried (data is marked simulated).
 
 ## Tests
 
