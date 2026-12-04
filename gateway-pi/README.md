@@ -11,6 +11,8 @@ Python: standard library, plus OpenCV (`python3-opencv`) for the camera parts. R
 | `vision.py` | Webcam thread + YuNet/SFace recognition + `VisitDecider` (3 of 5 frames, one decision per visit) |
 | `snapshots.py` | One JPEG per visit with the face box → `POST /api/snapshot` → Supabase Storage, returns a signed `imageUrl` |
 | `outbox.py` | SQLite store-and-forward + background uploader with retry (E4), shared by parking and snapshots |
+| `mqtt_link.py` | MQTT over TLS to the broker: status (+ Last Will), telemetry snapshot every 3 s, events, and commands checked by `CommandGuard` with acks |
+| `contract_generated.py` | Topic prefix and timings from `docs/contract.json` (made by `node tools/sync-contract.mjs`, do not edit) |
 | `cloud_api.py` | `.env` settings and HTTPS calls to the Vercel API with the device token |
 | `enroll.py`, `*_check.py` | Enroll a face; bench checks for the camera, detection and recognition (docs/test-plan.md) |
 | `.env.example` | Settings template. Copy to `.env` on the Pi (git-ignored) |
@@ -70,6 +72,19 @@ Offline test (E4): turn off mobile data on the hotspot, make a visit and change 
 Parking thresholds default to 60 / 80 cm. Measure the distance with the car in and out of the model's bay and set `PARKING_OCCUPIED_MM` / `PARKING_VACANT_MM` in `.env`.
 
 Privacy: photos are people's faces. The bucket is private, links expire after 7 days, and `gateway-pi/faces/`, `gateway-pi/data/` and test photos are git-ignored. Delete old photos from the bucket after the project.
+
+## MQTT (live dashboard and commands)
+
+Broker: HiveMQ Cloud (free Serverless). The Pi connects with MQTT over TLS on port 8883; the dashboard uses WebSocket over TLS on port 8884, path `/mqtt`. Topics and payloads follow [integration-contract.md](../docs/integration-contract.md): `draft/smart-garage/<deviceId>/{telemetry,status,command,ack,event}`.
+
+1. HiveMQ Cloud → Access Management: one login for the Pi (`garage-gateway`) and one per dashboard user (e.g. `garage-web`).
+2. Pi: `sudo apt install -y python3-paho-mqtt`, then set `MQTT_HOST` (host only), `MQTT_USERNAME`, `MQTT_PASSWORD` in `gateway-pi/.env`.
+3. Vercel: set `VITE_MQTT_URL=wss://<host>:8884/mqtt` and `VITE_DEVICE_ID=garage-01`, then redeploy. No password goes into Vercel: each user types their own login on the dashboard (kept only for that browser tab).
+4. `python3 gateway-pi/gateway.py`, open the dashboard, log in. The gateway badge turns online, telemetry updates every 3 s, face visits appear with their photo.
+
+What the gateway publishes: `status` (retained, online:true every 3 s; the broker publishes the Last Will online:false if the Pi drops), `telemetry` (distance, occupancy, environment from node 1; anything older than 15 s is sent as null), `event` (`FACE_MATCHED` / `FACE_UNKNOWN` with `imageUrl` once the photo is stored, `OCCUPANCY_CHANGED`).
+
+Commands: each one gets `received`, then `rejected` with a reason, until the door controller is added (`actuator_disabled_no_wiring_or_feedback`). Retained, stale (older than 8 s), future, duplicate, replayed and wrong-device commands are always rejected.
 
 ## Tests
 

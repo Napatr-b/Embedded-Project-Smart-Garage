@@ -25,7 +25,7 @@ const initial = () => ({
   pending: null,
   message: '',
 });
-export function useGarage(mode, reset) {
+export function useGarage(mode, reset, login = null) {
   const [state, setState] = useState(initial),
     [now, setNow] = useState(Date.now());
   const current = useRef(initial()),
@@ -129,8 +129,13 @@ export function useGarage(mode, reset) {
     else
       import('./services/mqtt.js')
         .then(({ createMqtt, readConfig }) => {
-          if (active)
-            service.current = createMqtt(emit, readConfig(import.meta.env));
+          if (!active) return;
+          const config = readConfig(import.meta.env);
+          if (!config.error && !config.localTest && !login) {
+            emit({ kind: 'broker', value: 'login_required' });
+            return;
+          }
+          service.current = createMqtt(emit, config, undefined, login);
         })
         .catch(() => {
           if (active)
@@ -179,7 +184,7 @@ export function useGarage(mode, reset) {
       service.current?.close();
       service.current = null;
     };
-  }, [mode, reset]);
+  }, [mode, reset, login]);
   function command(action) {
     if (!canCommand(current.current)) {
       setState((s) => ({ ...s, message: 'ส่งไม่ได้: Gateway ออฟไลน์หรือข้อมูลเก่า' }));

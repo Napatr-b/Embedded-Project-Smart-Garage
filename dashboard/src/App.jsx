@@ -2,6 +2,7 @@
 import { useGarage } from './useGarage.js';
 import { useParking } from './useParking.js';
 import { canCommand, fresh } from './services/protocol.js';
+import { clearLogin, loadLogin, saveLogin } from './services/brokerLogin.js';
 import { Badge, Metric, thaiTime, value } from './components/Common.jsx';
 import Trend from './components/Trend.jsx';
 import EventLog from './components/EventLog.jsx';
@@ -22,7 +23,45 @@ const brokerLabels = {
   disconnected: 'ไม่ได้เชื่อมต่อ',
   unconfigured: 'ยังไม่ตั้งค่า',
   error: 'เชื่อมต่อผิดพลาด',
+  login_required: 'ต้องเข้าสู่ระบบ',
+  auth_failed: 'รหัสผ่านไม่ถูกต้อง',
 };
+
+// Broker login (PLAN.md D6): typed per user, kept only for this browser tab.
+function BrokerLogin({ failed, onLogin }) {
+  const [username, setUsername] = useState(''),
+    [password, setPassword] = useState('');
+  return (
+    <form
+      className="broker-login"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (username && password) onLogin({ username, password });
+      }}
+    >
+      <strong>เข้าสู่ระบบ MQTT Broker เพื่อดูข้อมูลสดและสั่งประตู</strong>
+      {failed && <span className="login-error">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</span>}
+      <input
+        aria-label="ชื่อผู้ใช้"
+        placeholder="ชื่อผู้ใช้"
+        autoComplete="username"
+        value={username}
+        onChange={(e) => setUsername(e.target.value)}
+      />
+      <input
+        aria-label="รหัสผ่าน"
+        placeholder="รหัสผ่าน"
+        type="password"
+        autoComplete="current-password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+      />
+      <button type="submit" disabled={!username || !password}>
+        เข้าสู่ระบบ
+      </button>
+    </form>
+  );
+}
 const FACE_EVENTS = ['FACE_MATCHED', 'FACE_UNKNOWN'];
 // Open angle of the drawn flap. The real door swings outward from a servo at the top.
 const FLAP_OPEN_DEG = 70;
@@ -34,13 +73,22 @@ const isDemo =
 export default function App() {
   const [reset, setReset] = useState(0),
     [offline, setOffline] = useState(false),
-    [paused, setPaused] = useState(false);
+    [paused, setPaused] = useState(false),
+    [login, setLogin] = useState(() => (isDemo ? null : loadLogin()));
   const {
     state: s,
     now,
     command,
     simulate,
-  } = useGarage(isDemo ? 'demo' : 'mqtt', reset);
+  } = useGarage(isDemo ? 'demo' : 'mqtt', reset, login);
+  const signIn = (value) => {
+    saveLogin(value);
+    setLogin(value);
+  };
+  const signOut = () => {
+    clearLogin();
+    setLogin(null);
+  };
   const parking = useParking(!isDemo);
   const d = s.data,
     door = d.door || 'Unknown',
@@ -126,12 +174,20 @@ export default function App() {
               LOCAL TEST • MQTT ไม่เข้ารหัส ใช้เฉพาะเครือข่ายทดสอบ
             </p>
           )}
+          {!isDemo && ['login_required', 'auth_failed'].includes(s.broker) && (
+            <BrokerLogin failed={s.broker === 'auth_failed'} onLogin={signIn} />
+          )}
           <section className="connection-strip" aria-label="สถานะการเชื่อมต่อ">
             <div>
               <small>MQTT BROKER</small>
               <Badge tone={s.broker === 'connected' ? 'good' : 'warn'}>
                 {brokerLabels[s.broker] || s.broker}
               </Badge>
+              {login && (
+                <button className="text-button" onClick={signOut}>
+                  ออกจากระบบ
+                </button>
+              )}
             </div>
             <div>
               <small>GATEWAY {d.deviceId || ''}</small>

@@ -903,3 +903,30 @@ td {
   z-index: 10;
   box-shadow: 0 4px 10px #153e3508;
 }
+
+.broker-login {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  background: #f4f8f3;
+  border: 1px solid #cfe0cd;
+  padding: 14px 16px;
+  border-radius: 8px;
+  margin-bottom: 20px;
+}
+.broker-login strong {
+  flex-basis: 100%;
+}
+.broker-login input {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid #c9d6c8;
+  border-radius: 6px;
+  min-width: 160px;
+}
+.broker-login .login-error {
+  flex-basis: 100%;
+  color: #a33b2b;
+}

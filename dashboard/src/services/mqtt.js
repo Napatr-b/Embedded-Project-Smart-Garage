@@ -3,10 +3,15 @@ import mqtt from 'mqtt';
 import { parsePayload } from './protocol.js';
 export function readConfig(env, pageProtocol = globalThis.location?.protocol || 'http:') {
   const names = ['telemetry', 'status', 'command', 'ack', 'event'];
-  const topics = Object.fromEntries(
-    names.map((k) => [k, env[`VITE_MQTT_${k.toUpperCase()}_TOPIC`]?.trim()]),
-  );
   const deviceId = env.VITE_DEVICE_ID?.trim();
+  // Topics default to the contract's <prefix>/<deviceId>/<suffix>, the same names the Pi gateway builds.
+  const topics = Object.fromEntries(
+    names.map((k) => [
+      k,
+      env[`VITE_MQTT_${k.toUpperCase()}_TOPIC`]?.trim() ||
+        (deviceId ? `${CONTRACT.topicPrefix}/${deviceId}/${k}` : undefined),
+    ]),
+  );
   const url = env.VITE_MQTT_URL?.trim();
   let valid = false;
   try {
@@ -34,7 +39,8 @@ export function readConfig(env, pageProtocol = globalThis.location?.protocol || 
     localTest: env.DEV === true && env.VITE_LOCAL_TEST === 'true',
   };
 }
-export function createMqtt(emit, config, connect = mqtt.connect) {
+// login = { username, password } typed by the user (see brokerLogin.js); LOCAL TEST uses its own test login.
+export function createMqtt(emit, config, connect = mqtt.connect, login = null) {
   if (config.error) {
     emit({ kind: 'broker', value: 'unconfigured', message: config.error });
     return {
@@ -52,8 +58,8 @@ export function createMqtt(emit, config, connect = mqtt.connect) {
     connectTimeout: 10000,
     resubscribe: false,
     queueQoSZero: false,
-    username: config.username,
-    password: config.password,
+    username: config.localTest ? config.username : login?.username,
+    password: config.localTest ? config.password : login?.password,
   });
   const report = (message) => {
     if (!closed) emit({ kind: 'error', message });
@@ -84,7 +90,16 @@ export function createMqtt(emit, config, connect = mqtt.connect) {
     'close',
     () => !closed && emit({ kind: 'broker', value: 'disconnected' }),
   );
-  client.on('error', () => report('MQTT ผิดพลาด ตรวจ URL, TLS และสิทธิ์กับทีม'));
+  client.on('error', (err) => {
+    // CONNACK 4 = bad username/password, 5 = not authorized: stop retrying and ask for the login again.
+    if (!closed && (err?.code === 4 || err?.code === 5)) {
+      closed = true;
+      client.end(true);
+      emit({ kind: 'broker', value: 'auth_failed', message: 'ชื่อผู้ใช้หรือรหัสผ่าน Broker ไม่ถูกต้อง' });
+      return;
+    }
+    report('MQTT ผิดพลาด ตรวจ URL, TLS และสิทธิ์กับทีม');
+  });
   client.on('message', (topic, bytes, packet) => {
     if (closed) return;
     const kind = ['telemetry', 'status', 'ack', 'event'].find(

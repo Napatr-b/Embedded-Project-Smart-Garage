@@ -3,10 +3,11 @@
 Wires the parts together, each on its own thread:
 - node link (UDP from the sensor nodes) -> parking events -> /api/parking -> Supabase
 - webcam -> Face Recognition -> one snapshot per visit -> /api/snapshot -> Supabase Storage
-The door controller and MQTT will be added here as they are ported.
+- MQTT over TLS (if MQTT_HOST is set): live telemetry/status/events to the dashboard, commands back
+The door controller will be added here as it is ported.
 
     python3 gateway-pi/gateway.py              # everything
-    python3 gateway-pi/gateway.py --no-camera  # node link + parking only
+    python3 gateway-pi/gateway.py --no-camera  # without the webcam / Face Recognition
 
 Settings come from gateway-pi/.env (copy .env.example; never commit .env).
 """
@@ -16,22 +17,45 @@ from __future__ import annotations
 import argparse
 import logging
 import time
+from typing import Optional
 
 import garage_protocol as gp
 from cloud_api import DEFAULT_ENV, ApiConfig, clock_synced, load_env
+from mqtt_link import MqttConfig, MqttLink, Telemetry
 from node_link import NodeLinkServer
 from parking import ParkingConfig, ParkingService
 
 log = logging.getLogger("gateway")
 
 
-def wait_for_clock(max_wait_s: float = 60.0) -> None:
+def wait_for_clock(max_wait_s: float = 60.0) -> bool:
     """Event timestamps must be real UTC. After an offline boot the Pi's clock is wrong until NTP syncs."""
     start = time.monotonic()
     while not clock_synced() and time.monotonic() - start < max_wait_s:
         time.sleep(1)
     if not clock_synced():
         log.warning("clock still not synced after %.0f s: event times may be wrong", max_wait_s)
+        return False
+    return True
+
+
+def node_telemetry(decoded: object) -> dict:
+    """Node frame -> telemetry fields (docs/integration-contract.md). ENS160 zeros mean 'no reading yet'."""
+    if isinstance(decoded, gp.Ultrasonic):
+        return {"distanceCm": decoded.distance_cm}
+    if isinstance(decoded, gp.Readings):
+        r = decoded
+        ens_ok = 1 <= r.aqi <= 5
+        return {
+            "temperature": round(r.temperature_c, 2),
+            "humidity": round(r.humidity_pct, 2),
+            "ldrRaw": r.ldr_raw,
+            "ledOn": r.led_on,
+            "aqi": r.aqi if ens_ok else None,
+            "tvocPpb": r.tvoc_ppb if ens_ok else None,
+            "eco2Ppm": r.eco2_ppm if ens_ok else None,
+        }
+    return {}
 
 
 def main() -> None:
@@ -49,17 +73,39 @@ def main() -> None:
 
     env = load_env(DEFAULT_ENV)
     api = ApiConfig.from_env(env)
-    wait_for_clock()
+    synced = wait_for_clock()
     stoppers = []
 
+    # MQTT first, so the other parts can publish to it. The contract says: no live data or remote commands
+    # until the clock is synced (stale timestamps would be rejected by the dashboard anyway).
+    telemetry = Telemetry()
+    mqtt: Optional[MqttLink] = None
+    mcfg = MqttConfig.from_env(env)
+    if mcfg and synced:
+        mqtt = MqttLink(mcfg, telemetry).start()
+        stoppers.append(mqtt.stop)
+    elif mcfg:
+        log.warning("MQTT not started: clock not synced")
+    else:
+        log.info("MQTT off (MQTT_HOST not set)")
+
     pcfg = ParkingConfig.from_env(env)
-    parking = ParkingService(api, pcfg).start()
+
+    def on_parking(occupied: bool, distance_mm) -> None:
+        telemetry.update(occupied=occupied)
+        if mqtt:
+            mqtt.event("OCCUPANCY_CHANGED", "occupied" if occupied else "vacant")
+
+    parking = ParkingService(api, pcfg, on_change=on_parking).start()
     stoppers.append(parking.stop)
     log.info("parking: node %d, occupied <= %d mm, vacant >= %d mm, %d readings to confirm",
              pcfg.node_id, pcfg.occupied_mm, pcfg.vacant_mm, pcfg.confirm)
 
     def on_message(node_id: int, seq: int, decoded: object, addr) -> None:
         # Runs on the node-rx thread: keep it quick. Uploads happen on the uploader threads.
+        if node_id != pcfg.node_id:
+            return  # the dashboard shows one garage: only the main node (fake nodes 2/3 are link tests)
+        telemetry.update(**node_telemetry(decoded))
         if isinstance(decoded, gp.Ultrasonic):
             parking.on_distance(node_id, decoded.distance_mm)
 
@@ -75,6 +121,15 @@ def main() -> None:
 
         snapshots = SnapshotService(api).start()
         stoppers.append(snapshots.stop)
+
+        def on_uploaded(meta, image_url: str) -> None:
+            # Published once the photo is stored, so the dashboard event carries the picture.
+            if mqtt:
+                known = meta["event_type"] == RECOGNIZED
+                mqtt.event("FACE_MATCHED" if known else "FACE_UNKNOWN",
+                           str(meta["face_name"]) if known else "unknown visitor", image_url)
+
+        snapshots.on_uploaded(on_uploaded)
 
         def on_decision(decision, frame, boxes) -> None:
             kind, name, score = decision
@@ -96,6 +151,8 @@ def main() -> None:
                 now = time.monotonic()
                 log.info("vision: %.1f FPS", (vision.frames - last_frames) / (now - last_t))
                 last_frames, last_t = vision.frames, now
+            if mqtt:
+                log.info("mqtt: %s", "connected" if mqtt.connected.is_set() else "NOT connected")
     except KeyboardInterrupt:
         pass
     finally:

@@ -18,7 +18,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional
 
 from cloud_api import DEFAULT_ENV, ApiConfig, clock_synced, load_env, post
 from outbox import DEFAULT_DB, SENT, Outbox, SendResult, Uploader
@@ -111,8 +111,8 @@ class ParkingService:
     """Feed it ultrasonic readings from the bay node; it queues and uploads state changes."""
 
     def __init__(self, api: ApiConfig, cfg: ParkingConfig, outbox: Optional[Outbox] = None,
-                 send=None) -> None:
-        self.api, self.cfg = api, cfg
+                 send=None, on_change: Optional[Callable[[bool, Optional[int]], None]] = None) -> None:
+        self.api, self.cfg, self.on_change = api, cfg, on_change
         self.detector = OccupancyDetector(cfg.occupied_mm, cfg.vacant_mm, cfg.confirm)
         self.outbox = outbox or Outbox("parking_outbox", DEFAULT_DB)
         self.uploader = Uploader("parking", self.outbox, send or (lambda m, b: send_event(api, m)), describe)
@@ -132,6 +132,8 @@ class ParkingService:
             log.info("bay %s (distance %s mm)", "OCCUPIED" if change else "VACANT", distance_mm)
             event = make_event(self.api.gateway_id, change)
             self.uploader.queue(str(event["event_id"]), event)
+            if self.on_change:
+                self.on_change(change, distance_mm)
 
 
 def main() -> None:
