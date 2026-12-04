@@ -1156,3 +1156,17 @@ main {
     min-height: 0;
   }
 }
+
+/* Face enrollment card */
+.enroll-grid { margin-bottom: 18px; }
+.enroll-card { display: grid; gap: 12px; }
+.enroll-form { display: flex; gap: 10px; flex-wrap: wrap; }
+.enroll-form input { flex: 1 1 200px; font: inherit; padding: 10px 12px; border: 1px solid #d8d4ea; border-radius: 10px; }
+.enroll-status { margin: 0; padding: 10px 12px; border-radius: 10px; background: #f3f1ff; font-size: 13px; }
+.enroll-status.good { background: #e8f5ee; color: #1f6a45; }
+.enroll-status.bad { background: #fdecea; color: #a33b2b; }
+.enroll-note { margin: 0; font-size: 12px; color: #a33b2b; }
+.enroll-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.enroll-list li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 99px; background: #eeecfa; font-size: 13px; }
+.enroll-list li.empty { background: none; color: #9c98b0; }
+.enroll-privacy { color: #8a879c; font-size: 11px; }

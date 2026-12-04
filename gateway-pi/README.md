@@ -99,6 +99,8 @@ How it behaves:
 - An enrolled face opens it (one decision per visit). Open / Close / Stop on the dashboard send commands; each gets `received`, `accepted`, then `completed` (or `rejected` with a reason).
 - The servo moves over `DOOR_TRAVEL_S` (slow on purpose). Closed is only reported after the hall sensor confirms it; no confirmation within the movement timeout (6 s) = **Fault**, and motion commands are refused until the gateway restarts.
 - Opening is never blocked. Closing (auto-close or the dashboard's Close) is refused while someone is in the doorway, and a face appearing while it closes makes it open again. `DOOR_INTERLOCK=faces` (default) counts faces, `motion` also counts any movement (strictest), `off` disables it for bench tests. If the camera stalls, it does not close.
+- Opened from the dashboard, the door waits for a car: no auto-close until the bay ultrasonic sees a car park (or leave), then it closes after `DOOR_CLOSE_AFTER_CAR_S`. `DOOR_HOLD_UNTIL_CAR=always` does the same for face opens, `off` disables it. Needs the sensor node's ultrasonic.
+- The servo signal is off while the door rests closed (no jitter); with hardware PWM (overlay) it is steady while open too.
 - Manual servo test without the gateway or any rule: stop `gateway.py`, then `python3 gateway-pi/servo_test.py` (type an angle, `open`, `close`, `sweep`). It prints whether the Pi is really sending the signal, which separates software problems from wiring/power problems.
 - Stopping the gateway (Ctrl + C) or a crash turns the servo off and gravity closes the flap: keep hands clear.
 

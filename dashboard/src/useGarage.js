@@ -25,6 +25,11 @@ const REJECT_REASONS = {
   retained_command: 'คำสั่งแบบ retained ไม่อนุญาต',
   wrong_device_or_version: 'คำสั่งไม่ตรงกับอุปกรณ์',
   invalid_command: 'คำสั่งไม่ถูกต้อง',
+  invalid_name: 'ชื่อต้องเป็น a-z 0-9 - _ ไม่เกิน 32 ตัว',
+  enrollment_already_running: 'กำลังลงทะเบียนคนอื่นอยู่',
+  camera_off: 'Gateway ไม่ได้เปิดกล้อง',
+  not_enrolled: 'ไม่มีชื่อนี้ในระบบ',
+  enroll_failed: 'ลงทะเบียนไม่สำเร็จ',
 };
 const initial = () => ({
   broker: 'connecting',
@@ -39,10 +44,13 @@ const initial = () => ({
   source: 'กำลังโหลด',
   pending: null,
   message: '',
+  // Face enrollment / removal requested from this page: { commandId, action, name, status, message }
+  face: null,
 });
 export function useGarage(mode, reset, login = null) {
   const [state, setState] = useState(initial),
     [now, setNow] = useState(Date.now());
+  const clockOffset = useRef(0); // gateway clock minus browser clock (ms), from telemetry timestamps
   const current = useRef(initial()),
     service = useRef(null),
     tracker = useRef(null);
@@ -56,10 +64,22 @@ export function useGarage(mode, reset, login = null) {
       current.current = fn(current.current);
       setState({ ...current.current });
     };
-    const addEvent = (s, p) => ({
-      ...s,
-      events: [{ ...p, id: crypto.randomUUID() }, ...s.events].slice(0, 100),
-    });
+    // Events with an eventId seen before update that entry instead of adding a new one: the gateway
+    // reports a face at once, then sends the same event again with the photo link once it is uploaded.
+    const addEvent = (s, p) => {
+      if (p.eventId) {
+        const i = s.events.findIndex((x) => x.eventId === p.eventId);
+        if (i >= 0) {
+          const events = [...s.events];
+          events[i] = { ...events[i], ...p, id: events[i].id };
+          return { ...s, events };
+        }
+      }
+      return {
+        ...s,
+        events: [{ ...p, id: crypto.randomUUID() }, ...s.events].slice(0, 100),
+      };
+    };
     const emit = (e) =>
       update((s) => {
         const p = e.payload;
@@ -89,6 +109,9 @@ export function useGarage(mode, reset, login = null) {
         }
         if (e.kind === 'telemetry') {
           const t = Date.parse(p.timestamp);
+          // Telemetry is stamped just before sending, so this is the clock difference minus network
+          // delay (a few hundred ms): close enough for the 8 s command window.
+          if (Number.isFinite(t)) clockOffset.current = t - Date.now();
           if (
             mode === 'mqtt'
               ? !acceptTelemetry(p, s.data)
@@ -123,6 +146,22 @@ export function useGarage(mode, reset, login = null) {
         }
         if (e.kind === 'ack') {
           if (mode === 'mqtt' && !fresh(Date.parse(p.timestamp))) return s;
+          if (s.face && p.commandId === s.face.commandId) {
+            const reason = REJECT_REASONS[p.reason] || p.reason;
+            return {
+              ...s,
+              face: {
+                ...s.face,
+                status: p.status,
+                message:
+                  p.status === 'rejected'
+                    ? `ไม่สำเร็จ: ${reason || 'ไม่ระบุเหตุผล'}`
+                    : p.status === 'completed' && s.face.action === 'delete_face'
+                      ? `ลบ ${s.face.name} แล้ว`
+                      : s.face.message,
+              },
+            };
+          }
           const result = tracker.current.ack(p);
           return {
             ...s,
@@ -137,7 +176,12 @@ export function useGarage(mode, reset, login = null) {
                   : s.message,
           };
         }
-        if (e.kind === 'event') return addEvent(s, p);
+        if (e.kind === 'event') {
+          // Enrollment steps and hints for the request made from this page.
+          if (s.face && p.commandId === s.face.commandId && p.type.startsWith('ENROLL_'))
+            return { ...s, face: { ...s.face, message: p.message, step: p.type } };
+          return addEvent(s, p);
+        }
         return s;
       });
     if (mode === 'demo') service.current = createDemo(emit);
@@ -205,11 +249,9 @@ export function useGarage(mode, reset, login = null) {
       setState((s) => ({ ...s, message: 'ส่งไม่ได้: Gateway ออฟไลน์หรือข้อมูลเก่า' }));
       return;
     }
-    if (
-      action !== 'stop' &&
-      (!current.current.data.door || current.current.data.door === 'Fault')
-    )
-      return;
+    // Unknown (null) is allowed: without the hall sensor a closed door reads as Unknown. The gateway
+    // checks every command against its own safety rules and answers with an ack either way.
+    if (action !== 'stop' && current.current.data.door === 'Fault') return;
     try {
       const c = tracker.current.start(action);
       current.current = {
@@ -221,7 +263,9 @@ export function useGarage(mode, reset, login = null) {
       service.current.command({
         commandId: c.commandId,
         action,
-        timestamp: new Date().toISOString(),
+        // Stamped in the gateway's clock (offset learned from its telemetry), so a laptop clock that is
+        // a few seconds off does not get every command rejected as expired_or_future_command.
+        timestamp: new Date(Date.now() + clockOffset.current).toISOString(),
       });
     } catch (error) {
       tracker.current.pending = null;
@@ -233,10 +277,46 @@ export function useGarage(mode, reset, login = null) {
       setState(current.current);
     }
   }
+  // Face enrollment (enroll / delete_face / cancel_enroll). Separate from the door command tracker:
+  // enrollment takes about 20 s and reports progress as events with the same commandId.
+  function faceCommand(action, name) {
+    if (!canCommand(current.current)) {
+      setState((s) => ({ ...s, message: 'ส่งไม่ได้: Gateway ออฟไลน์หรือข้อมูลเก่า' }));
+      return;
+    }
+    const commandId = globalThis.crypto.randomUUID();
+    try {
+      service.current.command({
+        commandId,
+        action,
+        name,
+        timestamp: new Date(Date.now() + clockOffset.current).toISOString(),
+      });
+      current.current = {
+        ...current.current,
+        face: {
+          commandId,
+          action,
+          name,
+          status: 'sent',
+          message:
+            action === 'enroll'
+              ? 'ส่งคำขอแล้ว ยืนหน้ากล้อง ห่างประมาณ 0.5–1 เมตร'
+              : action === 'delete_face'
+                ? `กำลังลบ ${name}`
+                : 'ยกเลิกแล้ว',
+        },
+      };
+      setState(current.current);
+    } catch (error) {
+      setState((s) => ({ ...s, face: { action, name, status: 'rejected', message: error.message } }));
+    }
+  }
   return {
     state,
     now,
     command,
+    faceCommand,
     simulate: (action) => service.current?.simulate?.(action),
   };
 }

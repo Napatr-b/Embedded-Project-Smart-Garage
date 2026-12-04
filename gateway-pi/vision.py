@@ -97,8 +97,17 @@ class VisitDecider:
         return None
 
 
+def load_faces(faces_dir: Path) -> Dict[str, np.ndarray]:
+    """name -> (k, 128) matrix of normalised embeddings. Old files hold one averaged row; new ones every sample."""
+    known = {}
+    for p in glob.glob(str(faces_dir / "*.npy")):
+        m = np.load(p).astype(np.float32).reshape(-1, 128)
+        known[os.path.basename(p)[:-4]] = m / np.linalg.norm(m, axis=1, keepdims=True)
+    return known
+
+
 class FaceRecognizer:
-    """YuNet + SFace with the enrolled embeddings from gateway-pi/faces/*.npy (made by enroll.py)."""
+    """YuNet + SFace with the enrolled embeddings from gateway-pi/faces/*.npy (made by enroll.py or the dashboard)."""
 
     def __init__(self, threshold: float, faces_dir: Path = FACES_DIR) -> None:
         for model in (DET_MODEL, REC_MODEL):
@@ -107,9 +116,8 @@ class FaceRecognizer:
         self.threshold = threshold
         self.detector = cv2.FaceDetectorYN.create(str(DET_MODEL), "", (DETECT_W, DETECT_H), score_threshold=0.8)
         self.recognizer = cv2.FaceRecognizerSF.create(str(REC_MODEL), "")
-        self.known: Dict[str, np.ndarray] = {
-            os.path.basename(p)[:-4]: np.load(p).flatten() for p in glob.glob(str(faces_dir / "*.npy"))
-        }
+        self.faces_dir = faces_dir
+        self.known: Dict[str, np.ndarray] = load_faces(faces_dir)
         if not self.known:
             log.warning("nobody enrolled in %s: every face will be UNKNOWN (run enroll.py)", faces_dir)
         else:
@@ -126,10 +134,48 @@ class FaceRecognizer:
         largest = max(faces, key=lambda f: f[2] * f[3])  # the person closest to the door
         feat = self.recognizer.feature(self.recognizer.alignCrop(frame, largest)).flatten()
         feat /= np.linalg.norm(feat)
-        if not self.known:
-            return (None, 0.0), boxes
-        name, score = max(((n, float(feat @ e)) for n, e in self.known.items()), key=lambda x: x[1])
-        return ((name if score >= self.threshold else None), score), boxes
+        name, score = self.match(feat)
+        return ((name if name and score >= self.threshold else None), score), boxes
+
+    def match(self, feat: np.ndarray) -> Tuple[Optional[str], float]:
+        """Best enrolled person for a normalised embedding: the highest similarity to any of their samples."""
+        known = self.known  # one read: enroll/remove replace the dict, never edit it in place
+        if not known:
+            return None, 0.0
+        return max(((n, float(np.max(m @ feat))) for n, m in known.items()), key=lambda x: x[1])
+
+    def analyze(self, frame: np.ndarray) -> List["FaceInfo"]:
+        """Every face with size, confidence and head pose; embedding + sharpness only when exactly one face
+        is in view (enrollment needs one person, and this keeps it fast)."""
+        from enrollment import FaceInfo, yaw_from_landmarks
+
+        _, faces = self.detector.detect(cv2.resize(frame, (DETECT_W, DETECT_H)))
+        if faces is None or len(faces) == 0:
+            return []
+        faces = faces.copy()
+        faces[:, :14] *= SCALE
+        infos = [FaceInfo(width=float(f[2]), score=float(f[14]), yaw=yaw_from_landmarks(f)) for f in faces]
+        if len(infos) == 1:
+            crop = self.recognizer.alignCrop(frame, faces[0])
+            infos[0].sharpness = float(cv2.Laplacian(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var())
+            feat = self.recognizer.feature(crop).flatten()
+            infos[0].feature = feat / np.linalg.norm(feat)
+        return infos
+
+    def add(self, name: str, samples: np.ndarray) -> None:
+        self.faces_dir.mkdir(parents=True, exist_ok=True)
+        np.save(self.faces_dir / f"{name}.npy", samples.astype(np.float32))
+        known = dict(self.known)
+        known[name] = samples / np.linalg.norm(samples, axis=1, keepdims=True)
+        self.known = known
+
+    def remove(self, name: str) -> bool:
+        path = self.faces_dir / f"{name}.npy"
+        existed = path.exists() or name in self.known
+        if path.exists():
+            path.unlink()
+        self.known = {k: v for k, v in self.known.items() if k != name}
+        return existed
 
 
 class Camera:
@@ -237,6 +283,8 @@ class Vision:
         self.camera = Camera(cfg.camera)
         self.frames = 0
         self._last_match: Tuple[Optional[str], float] = (None, -1e9)  # latest enrolled face seen, and when
+        self._enroller = None  # set while someone is being enrolled: recognition (and door opening) pauses
+        self._enroll_done: Optional[Callable[[bool, str], None]] = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="vision", daemon=True)
 
@@ -251,6 +299,47 @@ class Vision:
         self._stop.set()
         self._thread.join(timeout=2)
         self.camera.stop()
+
+    def enrolled(self) -> List[str]:
+        return sorted(self.recognizer.known)
+
+    def start_enrollment(self, name: str, on_progress, on_done: Callable[[bool, str], None]) -> Optional[str]:
+        """Start a guided enrollment with the running camera. Returns an error reason, or None if started."""
+        from enrollment import Enroller, valid_name
+
+        if not valid_name(name):
+            return "invalid_name"
+        if self._enroller is not None:
+            return "enrollment_already_running"
+        self._enroll_done = on_done
+        self._enroller = Enroller(name, on_progress)
+        log.info("enrollment of %s started", name)
+        return None
+
+    def cancel_enrollment(self) -> None:
+        self._enroller = None
+
+    def remove_person(self, name: str) -> bool:
+        return self.recognizer.remove(name)
+
+    def _enroll_step(self, now: float, frame: np.ndarray) -> None:
+        enroller = self._enroller
+        result = enroller.feed(now, self.recognizer.analyze(frame))
+        if result is None:
+            return
+        self._enroller, done = None, self._enroll_done
+        if result == "failed":
+            log.warning("enrollment of %s failed: %s", enroller.name, enroller.error)
+            done(False, enroller.error)
+            return
+        samples = enroller.matrix()
+        # Warn (do not refuse) if this face already matches someone else: a mix-up is likely.
+        other, score = self.recognizer.match(samples.mean(axis=0) / np.linalg.norm(samples.mean(axis=0)))
+        self.recognizer.add(enroller.name, samples)
+        note = f" (looks like {other}, score {score:.2f}: check it is a different person)" \
+            if other and other != enroller.name and score >= self.cfg.threshold else ""
+        log.info("enrolled %s with %d photos%s", enroller.name, len(samples), note)
+        done(True, f"{enroller.name} enrolled with {len(samples)} photos{note}")
 
     def recognized_in_view(self, within_s: float = 1.0) -> Optional[str]:
         """Name of an enrolled person seen in the last `within_s` seconds, else None."""
@@ -269,6 +358,13 @@ class Vision:
                 continue
             self.frames += 1
             now = time.monotonic()
+            if self._enroller is not None:
+                try:
+                    self._enroll_step(now, frame)
+                    self.doorway.update(now, frame, True)  # someone is standing at the camera
+                except cv2.error:
+                    log.exception("enrollment failed on one frame, skipping it")
+                continue
             try:
                 result, boxes = self.recognizer.process(frame)
                 self.doorway.update(now, frame, result is not None)

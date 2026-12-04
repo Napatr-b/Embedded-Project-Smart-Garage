@@ -44,6 +44,9 @@ class DoorConfig:
     open_angle: float = 90.0
     travel_s: float = 2.0  # time for a full open or close sweep (slow = safe)
     auto_close_s: float = 15.0  # 0 = never close by itself
+    release_when_open: bool = False  # also switch the signal off while open (only if the flap stays up by itself)
+    hold_until_car: str = "remote"  # remote | always | off: which opens wait for a car before auto-closing
+    close_after_car_s: float = 5.0  # once the car has parked (or left), close after this long
     min_pulse_us: int = 500  # servo pulse at 0 degrees
     max_pulse_us: int = 2500  # servo pulse at 180 degrees
 
@@ -62,9 +65,14 @@ class DoorConfig:
             open_angle=float(env.get("DOOR_OPEN_ANGLE", "90")),
             travel_s=float(env.get("DOOR_TRAVEL_S", "2")),
             auto_close_s=float(env.get("DOOR_AUTO_CLOSE_S", "15")),
+            release_when_open=env.get("DOOR_RELEASE_WHEN_OPEN", "0").strip().lower() in ("1", "true", "yes"),
+            hold_until_car=env.get("DOOR_HOLD_UNTIL_CAR", "remote").strip().lower(),
+            close_after_car_s=float(env.get("DOOR_CLOSE_AFTER_CAR_S", "5")),
             min_pulse_us=int(env.get("DOOR_MIN_PULSE_US", "500")),
             max_pulse_us=int(env.get("DOOR_MAX_PULSE_US", "2500")),
         )
+        if cfg.hold_until_car not in ("remote", "always", "off"):
+            raise SystemExit("DOOR_HOLD_UNTIL_CAR must be remote, always or off")
         if cfg.driver not in ("none", "hardware", "gpiozero", "sim"):
             raise SystemExit("DOOR_SERVO_DRIVER must be none, hardware, gpiozero or sim")
         for a in (cfg.closed_angle, cfg.open_angle):
@@ -94,6 +102,9 @@ class DoorController:
         self._release, self._welcome = release, welcome
         self._closed_at = 0.0
         self.released = False  # servo signal off (door resting closed)
+        # Opened for a car: no auto-close until the bay changes (car parked or left). See parking_changed().
+        self.waiting_for_car = False
+        self._close_soon_at: Optional[float] = None
         self._lock = threading.RLock()
         self.state = UNKNOWN
         self.angle: Optional[float] = None  # last commanded servo angle
@@ -137,6 +148,8 @@ class DoorController:
                 return "accepted", None
             self._supersede(command_id)
             self._begin(target, command_id)
+            if action == "open" and self.cfg.hold_until_car in ("remote", "always"):
+                self._wait_for_car()
             return "accepted", None
 
     def face_recognized(self, name: str) -> bool:
@@ -150,17 +163,43 @@ class DoorController:
             self._supersede(None)
             self._begin(OPENING, None)
             self._events.append(("DOOR_OPENING", f"opening for {name}"))
+            if self.cfg.hold_until_car == "always":
+                self._wait_for_car()
             return True
+
+    def parking_changed(self, occupied: bool) -> None:
+        """Bay sensor: a car has parked (True) or left (False). Ends the wait and starts a short close timer."""
+        with self._lock:
+            if not self.waiting_for_car:
+                return
+            self.waiting_for_car = False
+            self._events.append(("DOOR_CAR_DETECTED",
+                                 f"car {'parked' if occupied else 'left'}: closing in {self.cfg.close_after_car_s:.0f} s"))
+            if self.state == OPEN and self.cfg.auto_close_s > 0:
+                # Reuse the auto-close timer (and its doorway interlock): fire close_after_car_s from now.
+                self._opened_at = self._clock() - self.cfg.auto_close_s + self.cfg.close_after_car_s
+            elif self.state == OPEN:
+                self._close_soon_at = self._clock() + self.cfg.close_after_car_s
+
+    def _wait_for_car(self) -> None:
+        if not self.waiting_for_car:
+            self.waiting_for_car = True
+            self._events.append(("DOOR_WAITING_FOR_CAR", "stays open until a car parks or leaves"))
 
     # ---- the control loop
 
     def tick(self) -> None:
         with self._lock:
             now = self._clock()
-            if self.state == OPEN and self.cfg.auto_close_s > 0 and now - self._opened_at >= self.cfg.auto_close_s:
+            close_soon = self._close_soon_at is not None and now >= self._close_soon_at
+            if self.state == OPEN and not self.waiting_for_car and (
+                    close_soon or (self.cfg.auto_close_s > 0 and now - self._opened_at >= self.cfg.auto_close_s)):
                 if self._blocked(False):
                     self._opened_at = now - self.cfg.auto_close_s + 2.0  # someone is there: check again in 2 s
+                    if self._close_soon_at is not None:
+                        self._close_soon_at = now + 2.0
                 else:
+                    self._close_soon_at = None
                     self._begin(CLOSING, None)
                     self._events.append(("DOOR_AUTO_CLOSE", "closing after the open time"))
             if self.state == CLOSED:
@@ -175,6 +214,9 @@ class DoorController:
                     self._begin(OPENING, None)
                     self._events.append(("DOOR_OPENING", f"opening for {name}"))
                     return
+            if self.state == OPEN and self.cfg.release_when_open and not self.released and now - self._opened_at >= 0.5:
+                self._release()  # flap rests open by itself (e.g. against a stop): no signal = no jitter
+                self.released = True
             if self.state not in (OPENING, CLOSING):
                 return
             if self.state == CLOSING and not self._homing and self._blocked(True):  # True: ignore the door's own movement
@@ -190,7 +232,7 @@ class DoorController:
             self._step(now)
             if self.angle == self._target:
                 if self.state == OPENING:
-                    self.state, self._opened_at = OPEN, now
+                    self.state, self._opened_at, self.released = OPEN, now, False
                     self._finish("DOOR_OPEN", "open (servo at open angle)")
                 else:
                     hall = self._hall_closed()
@@ -223,6 +265,9 @@ class DoorController:
         self.state = state
         self.command_id = command_id
         self._homing = homing
+        if state == CLOSING:
+            self.waiting_for_car = False  # closing (by command or timer) ends any wait
+            self._close_soon_at = None
         self._target = self.cfg.open_angle if state == OPENING else self.cfg.closed_angle
         self._started = self._last_step = self._clock()
         if homing:

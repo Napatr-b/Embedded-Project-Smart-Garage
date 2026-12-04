@@ -6,6 +6,7 @@ import { clearLogin, loadLogin, saveLogin } from './services/brokerLogin.js';
 import { Badge, Metric, thaiTime, value } from './components/Common.jsx';
 import Trend from './components/Trend.jsx';
 import EventLog from './components/EventLog.jsx';
+import FaceEnroll from './components/FaceEnroll.jsx';
 
 const doors = { Closed: 'ปิดอยู่', Opening: 'กำลังเปิด', Open: 'เปิดอยู่', Closing: 'กำลังปิด', Stopped: 'หยุดกลางทาง', Fault: 'ขัดข้อง', Unknown: 'ไม่ทราบสถานะ' };
 const brokerLabels = { connected: 'เชื่อมต่อแล้ว', connecting: 'กำลังเชื่อมต่อ', reconnecting: 'กำลังเชื่อมต่อใหม่', disconnected: 'ออฟไลน์', unconfigured: 'ยังไม่ตั้งค่า', error: 'เชื่อมต่อผิดพลาด', login_required: 'ต้องเข้าสู่ระบบ', auth_failed: 'รหัสผ่านไม่ถูกต้อง' };
@@ -29,7 +30,7 @@ export default function App() {
   const [offline, setOffline] = useState(false);
   const [paused, setPaused] = useState(false);
   const [login, setLogin] = useState(() => (isDemo ? null : loadLogin()));
-  const { state: s, now, command, simulate } = useGarage(isDemo ? 'demo' : 'mqtt', reset, login);
+  const { state: s, now, command, faceCommand, simulate } = useGarage(isDemo ? 'demo' : 'mqtt', reset, login);
   const signIn = (credentials) => { saveLogin(credentials); setLogin(credentials); };
   const signOut = () => { clearLogin(); setLogin(null); };
   const parking = useParking(!isDemo);
@@ -69,6 +70,7 @@ export default function App() {
         </div>
       </section>
       <section className="support-grid"><article className="card history-card"><div className="card-heading"><div><span className="eyebrow">ประวัติกล้อง</span><h2>ผู้มาเยือนล่าสุด</h2></div><span className="subtle">{faceEvents.length} รายการ</span></div><div className="history-list">{faceEvents.slice(0, 4).map((event) => <a className="history-item" href={event.imageUrl || '#'} target="_blank" rel="noreferrer" key={event.id || event.timestamp}><span className="history-thumb">{event.imageUrl ? <img src={event.imageUrl} alt="ภาพผู้มาเยือน" /> : '—'}</span><span><strong>{['FACE_MATCHED', 'FACE_RECOGNIZED'].includes(event.type) ? 'ผู้ใช้ที่ลงทะเบียน' : 'ผู้มาเยือนไม่รู้จัก'}</strong><small>{thaiTime(event.timestamp, true)}</small></span><i>›</i></a>)}{!faceEvents.length && <p className="empty">ยังไม่มีประวัติจากกล้อง</p>}</div></article><article className="card health-card"><div className="card-heading"><div><span className="eyebrow">สถานะอุปกรณ์</span><h2>Device health</h2></div><span className={`health-pill ${healthy ? 'healthy' : ''}`}><i />{healthy ? 'Healthy' : 'Check'}</span></div><div className="health-list"><div><span>MQTT Broker</span><strong>{brokerLabels[s.broker] || s.broker}</strong></div><div><span>Gateway</span><strong>{gateway ? 'Online' : 'Offline'}</strong></div><div><span>Supabase / Parking API</span><strong>{parking.failed ? 'ไม่ตอบสนอง' : isDemo ? 'Demo mode' : 'พร้อมใช้งาน'}</strong></div></div></article></section>
+      {!isDemo && <section className="enroll-grid"><FaceEnroll ready={ready} enrolled={d.enrolled} face={s.face} onCommand={faceCommand} /></section>}
       <section className="metrics" aria-label="ค่าเซนเซอร์"><Metric label="อุณหภูมิ" number={value(d.temperature, 1)} unit="°C" note="DHT" icon="°" /><Metric label="ความชื้น" number={value(d.humidity, 1)} unit="%" note="DHT" icon="≈" /><Metric label="แสง" number={value(d.ldrRaw)} unit="raw" note="LDR" icon="☼" /><Metric label="ไฟ" number={d.ledOn == null ? '—' : d.ledOn ? 'เปิด' : 'ปิด'} unit="" note="อัตโนมัติ" icon="✦" /><Metric label="อากาศ" number={value(d.aqi)} unit="AQI" note={`eCO2 ${value(d.eco2Ppm)} ppm`} icon="≋" /></section>
       <Trend samples={s.samples} />
       {isDemo && <section className="demo-tools"><div><span className="eyebrow">ทดลองระบบ</span><h2>จำลองสถานการณ์</h2></div><div className="tool-buttons"><button aria-pressed={offline} onClick={() => { simulate('offline'); setOffline(!offline); }}>{offline ? 'เชื่อมต่อ Gateway' : 'Gateway offline'}</button><button aria-pressed={paused} onClick={() => { simulate('stale'); setPaused(!paused); }}>{paused ? 'ส่งข้อมูลต่อ' : 'พักข้อมูล'}</button><button onClick={() => simulate('fault')}>{door === 'Fault' ? 'รีเซ็ต Fault' : 'จำลอง Fault'}</button><button onClick={() => simulate('access')}>จำลองรถเข้า / ออก</button></div></section>}

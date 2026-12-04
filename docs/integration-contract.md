@@ -169,3 +169,15 @@ MQTT envelope schemaVersion is 2 on web and Gateway; update both together. The n
 - Full simulation travel: 2800 ms; remaining duration scales with distance. Stop, reversal and repeated commands preserve current position.
 - Completion requires matching commandId telemetry and acknowledgement. Stop requires completed ack plus Stopped/Closed/Open telemetry.
 - actuatorEnabled remains false. No physical actuation enabled.
+
+## Face enrollment commands (Pi gateway)
+
+The command topic also carries face enrollment from the dashboard. Same envelope and checks as door commands (TTL, retain, replay, device):
+
+| action | name | Gateway answer |
+|---|---|---|
+| `enroll` | required, `^[a-z0-9_-]{1,32}$` | `received`, `accepted`; then events `ENROLL_STEP` / `ENROLL_HINT` / `ENROLL_PROGRESS` with the same `commandId`; finally `ENROLL_DONE` + ack `completed`, or `ENROLL_FAILED` + ack `rejected` (`enroll_failed`). Takes about 20 s |
+| `delete_face` | required | ack `completed`, or `rejected` (`not_enrolled`) |
+| `cancel_enroll` | – | ack `completed` |
+
+Telemetry carries `enrolled`: the list of enrolled names (never face data). Events may carry `eventId`; a later event with the same `eventId` updates the earlier one (the face event is sent at once, then again with `imageUrl` after the upload).

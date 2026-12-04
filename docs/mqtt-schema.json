@@ -158,6 +158,18 @@
                 "null"
               ],
               "description": "Hall effect sensor: true when the door is fully closed. door=Closed is only trusted when this (or positionConfirmed) is true."
+            },
+            "enrolled": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9_-]{1,32}$"
+              },
+              "description": "Names of the enrolled faces on the gateway (no face data)."
             }
           }
         }
@@ -230,8 +242,16 @@
               "enum": [
                 "open",
                 "close",
-                "stop"
+                "stop",
+                "enroll",
+                "delete_face",
+                "cancel_enroll"
               ]
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9_-]{1,32}$",
+              "description": "Person to enroll or delete (enroll / delete_face only)."
             }
           }
         }
@@ -304,6 +324,10 @@
               "type": "string",
               "pattern": "^https://",
               "description": "Optional visitor photo (e.g. Supabase Storage URL)"
+            },
+            "eventId": {
+              "type": "string",
+              "description": "Same eventId again = update of an earlier event (e.g. the photo link added after upload)."
             }
           }
         }

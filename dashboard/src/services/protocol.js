@@ -102,6 +102,14 @@ export function parsePayload(kind, raw, expectedDeviceId) {
       ['eco2Ppm', 0, 1e7],
     ])
       if (!number(p[k], min, max)) throw new Error(`ค่า ${k} ไม่ถูกต้อง`);
+    // Enrolled people's names (from the gateway's faces folder), for the enrollment card.
+    if (
+      p.enrolled != null &&
+      (!Array.isArray(p.enrolled) ||
+        p.enrolled.length > 50 ||
+        !p.enrolled.every((n) => typeof n === 'string' && /^[a-z0-9_-]{1,32}$/.test(n)))
+    )
+      throw new Error('ค่า enrolled ไม่ถูกต้อง');
     for (const k of [
       'occupied',
       'ledOn',
@@ -134,6 +142,7 @@ export function parsePayload(kind, raw, expectedDeviceId) {
         'ledOn',
         'doorClosed',
         'commandId',
+        'enrolled',
       ].map((k) => [k, p[k] ?? null]),
     );
   }

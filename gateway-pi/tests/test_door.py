@@ -15,7 +15,7 @@ class Rig:
         self.hall_works = hall  # False = magnet missing / sensor broken; None = no sensor wired
         self.blocked = False  # movement or a face in the doorway
         self.face = False  # a face only (counts even while the door moves)
-        self.cfg = DoorConfig(driver="hardware", **{"travel_s": 2.0, "auto_close_s": 10.0, **cfg})
+        self.cfg = DoorConfig(driver="hardware", **{"travel_s": 2.0, "auto_close_s": 10.0, "hold_until_car": "off", **cfg})
         self.releases = 0
         self.present = None  # name of an enrolled person in front of the camera
         self.door = DoorController(self.cfg, self.angles.append, self.hall, self.doorway, clock=lambda: self.t,
@@ -241,4 +241,75 @@ def test_enrolled_person_still_in_front_opens_the_closed_door():
 def test_nobody_in_front_keeps_it_closed():
     r = Rig().homed()
     r.run(10)
+    assert r.door.state == CLOSED
+
+
+def test_release_when_open_is_optional():
+    r = Rig(auto_close_s=0, release_when_open=True).homed()
+    r.door.request("c1", "open")
+    r.run(3)
+    assert r.door.state == OPEN and r.door.released
+    r.door.request("c2", "close")
+    r.run(0.1)
+    assert not r.door.released  # signal back on to move
+
+
+def test_remote_open_waits_for_a_car_then_closes():
+    r = Rig(auto_close_s=10, hold_until_car="remote", close_after_car_s=5).homed()
+    r.door.request("c1", "open")
+    r.run(60)
+    assert r.door.state == OPEN and r.door.waiting_for_car  # no auto-close without a car
+    r.door.parking_changed(True)  # car parked
+    r.run(4)
+    assert r.door.state == OPEN
+    r.run(4)
+    assert r.door.state == CLOSED
+    events = [e[0] for e in r.door.take_events()]
+    assert "DOOR_WAITING_FOR_CAR" in events and "DOOR_CAR_DETECTED" in events
+
+
+def test_car_leaving_also_ends_the_wait():
+    r = Rig(auto_close_s=10, hold_until_car="remote", close_after_car_s=3).homed()
+    r.door.request("c1", "open")
+    r.run(5)
+    r.door.parking_changed(False)
+    r.run(6)
+    assert r.door.state == CLOSED
+
+
+def test_closing_after_the_car_still_respects_the_doorway():
+    r = Rig(auto_close_s=10, hold_until_car="remote", close_after_car_s=2).homed()
+    r.door.request("c1", "open")
+    r.run(3)
+    r.blocked = True  # driver still walking out
+    r.door.parking_changed(True)
+    r.run(10)
+    assert r.door.state == OPEN
+    r.blocked = False
+    r.run(5)
+    assert r.door.state == CLOSED
+
+
+def test_dashboard_close_ends_the_wait():
+    r = Rig(hold_until_car="remote").homed()
+    r.door.request("c1", "open")
+    r.run(3)
+    r.door.request("c2", "close")
+    r.run(3)
+    assert r.door.state == CLOSED and not r.door.waiting_for_car
+
+
+def test_face_open_does_not_wait_for_a_car_by_default():
+    r = Rig(auto_close_s=10, hold_until_car="remote").homed()
+    r.door.face_recognized("patr")
+    r.run(15)
+    assert r.door.state == CLOSED
+
+
+def test_wait_works_with_auto_close_disabled():
+    r = Rig(auto_close_s=0, hold_until_car="remote", close_after_car_s=2).homed()
+    r.door.request("c1", "open")
+    r.run(5)
+    r.door.parking_changed(True)
+    r.run(5)
     assert r.door.state == CLOSED

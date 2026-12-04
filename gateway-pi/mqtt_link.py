@@ -30,6 +30,8 @@ import contract_generated as contract
 log = logging.getLogger("mqtt")
 
 ACTIONS = ("open", "close", "stop")
+# Face enrollment from the dashboard: {"action": "enroll" | "delete_face", "name": "<a-z0-9_->"}
+FACE_ACTIONS = ("enroll", "delete_face", "cancel_enroll")
 MAX_COMMAND_BYTES = 1024
 RECENT_COMMANDS = 32
 
@@ -100,6 +102,17 @@ class CommandGuard:
         self.session_start = self.clock()
 
     def check(self, payload: bytes, retained: bool) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+        cid, action, reason, _ = self.check_full(payload, retained)
+        return cid, action, reason
+
+    def check_full(self, payload: bytes, retained: bool
+                   ) -> Tuple[Optional[str], Optional[str], Optional[str], Dict[str, object]]:
+        """Like check(), plus the decoded message (e.g. the name for enroll)."""
+        msg: Dict[str, object] = {}
+        cid, action, reason = self._check(payload, retained, msg)
+        return cid, action, reason, msg
+
+    def _check(self, payload: bytes, retained: bool, out_msg: Dict[str, object]):
         if len(payload) > MAX_COMMAND_BYTES:
             return None, None, None
         try:
@@ -108,6 +121,7 @@ class CommandGuard:
             return None, None, None
         if not isinstance(msg, dict):
             return None, None, None
+        out_msg.update(msg)
         cid = msg.get("commandId")
         if not isinstance(cid, str) or not 1 <= len(cid) <= 128:
             return None, None, None
@@ -116,8 +130,13 @@ class CommandGuard:
             return cid, None, "retained_command"
         if msg.get("schemaVersion") != contract.SCHEMA_VERSION or msg.get("deviceId") != self.device_id:
             return cid, None, "wrong_device_or_version"
-        if action not in ACTIONS or msg.get("timeSynced") is not True:
+        if action not in ACTIONS + FACE_ACTIONS or msg.get("timeSynced") is not True:
             return cid, None, "invalid_command"
+        if action in ("enroll", "delete_face"):
+            from enrollment import valid_name
+
+            if not valid_name(msg.get("name")):
+                return cid, None, "invalid_name"
         sent = parse_utc(msg.get("timestamp"))
         now = self.clock()
         if sent is None or now - sent > contract.COMMAND_TTL_MS / 1000 or sent - now > contract.FUTURE_SKEW_MS / 1000:
@@ -171,10 +190,11 @@ class Telemetry:
         return out
 
 
-CommandHandler = Callable[[str, str], Tuple[str, Optional[str]]]  # (commandId, action) -> (ack status, reason)
+# (commandId, action, validated message) -> (first ack status, reason)
+CommandHandler = Callable[[str, str, Dict[str, object]], Tuple[str, Optional[str]]]
 
 
-def reject_no_door(command_id: str, action: str) -> Tuple[str, Optional[str]]:
+def reject_no_door(command_id: str, action: str, msg: Optional[Dict[str, object]] = None) -> Tuple[str, Optional[str]]:
     return "rejected", "actuator_disabled_no_wiring_or_feedback"
 
 
@@ -249,7 +269,7 @@ class MqttLink:
             log.warning("disconnected (%s), reconnecting...", reason_code)
 
     def _on_message(self, client, userdata, msg) -> None:
-        cid, action, reason = self.guard.check(msg.payload, bool(msg.retain))
+        cid, action, reason, body = self.guard.check_full(msg.payload, bool(msg.retain))
         if cid is None:
             log.warning("ignored an unreadable command (%d bytes)", len(msg.payload))
             return
@@ -258,7 +278,7 @@ class MqttLink:
             log.warning("command %s rejected: %s", cid, reason)
             self.ack(cid, "rejected", reason)
             return
-        status, why = self.on_command(cid, action)
+        status, why = self.on_command(cid, action, body)
         log.info("command %s %s -> %s%s", cid, action, status, f" ({why})" if why else "")
         self.ack(cid, status, why)
 
@@ -269,8 +289,11 @@ class MqttLink:
         self._publish("ack", self._envelope(**fields))
 
     def event(self, type_: str, message: str, image_url: Optional[str] = None,
-              command_id: Optional[str] = None) -> None:
+              command_id: Optional[str] = None, event_id: Optional[str] = None) -> None:
+        """event_id lets a later event update an earlier one on the dashboard (e.g. add the photo)."""
         fields: Dict[str, object] = {"type": type_, "message": message, "commandId": command_id}
+        if event_id:
+            fields["eventId"] = event_id
         if image_url and image_url.startswith("https://"):
             fields["imageUrl"] = image_url
         self._publish("event", self._envelope(**fields))

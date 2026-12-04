@@ -124,13 +124,51 @@ def main() -> None:
             "actuatorEnabled": dcfg.enabled and dcfg.driver != "sim",
         }
 
-    telemetry.live = door_fields
+    def live_fields() -> dict:
+        fields = door_fields()
+        fields["enrolled"] = vision.enrolled() if vision else None  # names only, for the dashboard list
+        return fields
+
+    telemetry.live = live_fields
+
+    def on_command(cid: str, action: str, msg: dict):
+        """Door commands go to the door controller; face enrollment commands to the camera."""
+        if action in ("open", "close", "stop"):
+            return door.door.request(cid, action)
+        if not vision:
+            return "rejected", "camera_off"
+        name = str(msg.get("name", ""))
+        if action == "cancel_enroll":
+            vision.cancel_enrollment()
+            return "completed", None
+        if action == "delete_face":
+            if not vision.remove_person(name):
+                return "rejected", "not_enrolled"
+            log.info("removed %s from the enrolled faces (dashboard)", name)
+            if mqtt:
+                mqtt.event("FACE_DELETED", name, command_id=cid)
+                mqtt.publish_telemetry()
+            return "completed", None
+        # enroll: progress and the result arrive later as events + a final ack with the same commandId
+
+        def progress(type_: str, message: str) -> None:
+            if mqtt:
+                mqtt.event(type_, message, command_id=cid)
+
+        def done(ok: bool, message: str) -> None:
+            if mqtt:
+                mqtt.event("ENROLL_DONE" if ok else "ENROLL_FAILED", message, command_id=cid)
+                mqtt.ack(cid, "completed" if ok else "rejected", None if ok else "enroll_failed")
+                mqtt.publish_telemetry()
+
+        error = vision.start_enrollment(name, progress, done)
+        return ("rejected", error) if error else ("accepted", None)
 
     # MQTT next, so the other parts can publish to it. The contract says: no live data or remote commands
     # until the clock is synced (stale timestamps would be rejected by the dashboard anyway).
     mcfg = MqttConfig.from_env(env)
     if mcfg and synced:
-        mqtt = MqttLink(mcfg, telemetry, on_command=door.door.request, simulated=dcfg.driver == "sim").start()
+        mqtt = MqttLink(mcfg, telemetry, on_command=on_command, simulated=dcfg.driver == "sim").start()
         stoppers.insert(0, mqtt.stop)
     elif mcfg:
         log.warning("MQTT not started: clock not synced")
@@ -141,6 +179,7 @@ def main() -> None:
 
     def on_parking(occupied: bool, distance_mm) -> None:
         telemetry.update(occupied=occupied)
+        door.door.parking_changed(occupied)
         if mqtt:
             mqtt.event("OCCUPANCY_CHANGED", "occupied" if occupied else "vacant")
 
@@ -169,12 +208,16 @@ def main() -> None:
         snapshots = SnapshotService(api).start()
         stoppers.append(snapshots.stop)
 
-        def on_uploaded(meta, image_url: str) -> None:
-            # Published once the photo is stored, so the dashboard event carries the picture.
+        def face_event(meta, image_url=None) -> None:
             if mqtt:
                 known = meta["event_type"] == RECOGNIZED
                 mqtt.event("FACE_MATCHED" if known else "FACE_UNKNOWN",
-                           str(meta["face_name"]) if known else "unknown visitor", image_url)
+                           str(meta["face_name"]) if known else "unknown visitor", image_url,
+                           event_id=str(meta["event_id"]))
+
+        def on_uploaded(meta, image_url: str) -> None:
+            # Same eventId as the instant event: the dashboard adds the photo to that entry.
+            face_event(meta, image_url)
 
         snapshots.on_uploaded(on_uploaded)
 
@@ -184,8 +227,9 @@ def main() -> None:
             log.info("face at the entrance: %s (score %.3f)", label, score)
             if kind == "RECOGNIZED" and door.door.face_recognized(name):  # M4 closed loop: face -> door
                 log.info("door opening for %s", name)
-            snapshots.submit(RECOGNIZED if kind == "RECOGNIZED" else UNKNOWN, name, score,
-                             encode_snapshot(frame, boxes, label))
+            meta = snapshots.submit(RECOGNIZED if kind == "RECOGNIZED" else UNKNOWN, name, score,
+                                    encode_snapshot(frame, boxes, label))
+            face_event(meta)  # show the visitor on the dashboard now; the photo follows after upload
 
         vision = Vision(VisionConfig.from_env(env), on_decision).start()
         stoppers.insert(0, vision.stop)
