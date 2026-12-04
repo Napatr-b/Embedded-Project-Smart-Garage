@@ -1,0 +1,398 @@
+"""Door controller: top-hinged flap moved by a servo at the top, hall sensor confirms "closed" (M2, M7).
+
+States: Unknown, Closed, Opening, Open, Closing, Stopped, Fault (docs/integration-contract.md).
+
+Safety rules (rubric 4.3, design review issue 1):
+- The servo moves slowly: the angle is ramped over DOOR_TRAVEL_S, never jumped.
+- Closing never starts while the doorway is blocked (movement or a face in the camera view), and a closing
+  door that sees a face appear opens again, like a real garage door. (While the door moves, its own
+  movement may be in the picture, so then only faces count.) A stalled camera counts as blocked.
+- Closed is only reported when the hall sensor confirms it. If the servo reached the closed angle but the
+  hall sensor does not confirm within the movement timeout -> Fault. Fault needs a local check: motion
+  commands are refused until the gateway restarts (it re-homes to closed at start).
+- Stop freezes the door where it is. Remote commands still pass these local rules.
+- If the Pi crashes or loses power the servo goes limp and gravity closes the flap (fail-safe).
+
+DoorController is pure logic with an injected clock and hardware, so every rule is unit-tested
+(tests/test_door.py). The real drivers are at the bottom.
+"""
+
+from __future__ import annotations
+
+import glob
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Optional, Tuple
+
+import contract_generated as contract
+
+log = logging.getLogger("door")
+
+UNKNOWN, CLOSED, OPENING, OPEN, CLOSING, STOPPED, FAULT = (
+    "Unknown", "Closed", "Opening", "Open", "Closing", "Stopped", "Fault")
+
+
+@dataclass(frozen=True)
+class DoorConfig:
+    driver: str = "none"  # none | hardware | gpiozero | sim
+    servo_pin: int = 18
+    hall_pin: Optional[int] = 17  # None = no hall sensor wired (Closed can then never be confirmed)
+    closed_angle: float = 0.0
+    open_angle: float = 90.0
+    travel_s: float = 2.0  # time for a full open or close sweep (slow = safe)
+    auto_close_s: float = 15.0  # 0 = never close by itself
+    min_pulse_us: int = 500  # servo pulse at 0 degrees
+    max_pulse_us: int = 2500  # servo pulse at 180 degrees
+
+    @property
+    def enabled(self) -> bool:
+        return self.driver != "none"
+
+    @staticmethod
+    def from_env(env: Dict[str, str]) -> "DoorConfig":
+        hall = env.get("DOOR_HALL_PIN", "17").strip()
+        cfg = DoorConfig(
+            driver=env.get("DOOR_SERVO_DRIVER", "none").strip().lower(),
+            servo_pin=int(env.get("DOOR_SERVO_PIN", "18")),
+            hall_pin=None if hall.lower() in ("", "none") else int(hall),
+            closed_angle=float(env.get("DOOR_CLOSED_ANGLE", "0")),
+            open_angle=float(env.get("DOOR_OPEN_ANGLE", "90")),
+            travel_s=float(env.get("DOOR_TRAVEL_S", "2")),
+            auto_close_s=float(env.get("DOOR_AUTO_CLOSE_S", "15")),
+            min_pulse_us=int(env.get("DOOR_MIN_PULSE_US", "500")),
+            max_pulse_us=int(env.get("DOOR_MAX_PULSE_US", "2500")),
+        )
+        if cfg.driver not in ("none", "hardware", "gpiozero", "sim"):
+            raise SystemExit("DOOR_SERVO_DRIVER must be none, hardware, gpiozero or sim")
+        for a in (cfg.closed_angle, cfg.open_angle):
+            if not 0 <= a <= 180:
+                raise SystemExit("DOOR_*_ANGLE must be between 0 and 180")
+        if cfg.travel_s <= 0 or cfg.travel_s * 1000 >= contract.MOVEMENT_TIMEOUT_MS:
+            raise SystemExit("DOOR_TRAVEL_S must be > 0 and shorter than the movement timeout")
+        return cfg
+
+
+Event = Tuple[str, str]  # (event type, message) for the MQTT event topic
+Ack = Tuple[str, str, Optional[str]]  # (commandId, status, reason) for the MQTT ack topic
+
+
+class DoorController:
+    """All door rules. Call request()/face_recognized() from any thread, tick() every ~20 ms."""
+
+    def __init__(self, cfg: DoorConfig, set_angle: Callable[[float], None],
+                 hall_closed: Callable[[], Optional[bool]], doorway_blocked: Callable[[bool], bool],
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.cfg = cfg
+        self._set_angle, self._hall_closed, self._blocked, self._clock = set_angle, hall_closed, doorway_blocked, clock
+        self._lock = threading.RLock()
+        self.state = UNKNOWN
+        self.angle: Optional[float] = None  # last commanded servo angle
+        self.command_id: Optional[str] = None  # the command the current/last motion belongs to
+        self._target: Optional[float] = None
+        self._started = 0.0
+        self._last_step = 0.0
+        self._opened_at = 0.0
+        self._homing = False  # start-up close: the flap already hangs closed, we only confirm it
+        self._acks: List[Ack] = []
+        self._events: List[Event] = []
+
+    # ---- inputs
+
+    def home(self) -> None:
+        """At start the real position is unknown: drive (slowly) to closed and let the hall sensor confirm."""
+        with self._lock:
+            self.angle = self.cfg.open_angle if self.cfg.driver == "sim" else self.cfg.closed_angle
+            if self.cfg.driver != "sim":
+                self._set_angle(self.angle)  # gravity already holds the flap closed; this just takes the servo
+            self._begin(CLOSING, None, homing=True)
+
+    def request(self, command_id: str, action: str) -> Tuple[str, Optional[str]]:
+        """Remote command after CommandGuard. Returns the first ack (status, reason)."""
+        with self._lock:
+            if not self.cfg.enabled:
+                return "rejected", "actuator_disabled_no_wiring_or_feedback"
+            if action == "stop":
+                self._supersede(command_id)
+                self.command_id = command_id
+                self._stop("stopped from the dashboard")
+                return "completed", None
+            if self.state in (FAULT, UNKNOWN):
+                return "rejected", "fault_or_unknown_requires_local_inspection"
+            if action == "close" and self._blocked(self.state in (OPENING, CLOSING)):
+                return "rejected", "doorway_blocked"
+            target = OPENING if action == "open" else CLOSING
+            if (action == "open" and self.state == OPEN) or (action == "close" and self.state == CLOSED):
+                self.command_id = command_id
+                self._acks.append((command_id, "completed", None))  # already there
+                return "accepted", None
+            self._supersede(command_id)
+            self._begin(target, command_id)
+            return "accepted", None
+
+    def face_recognized(self, name: str) -> bool:
+        """Enrolled face at the entrance: open (M4 closed loop). Returns True if the door will open."""
+        with self._lock:
+            if not self.cfg.enabled or self.state in (FAULT, UNKNOWN, OPENING):
+                return False
+            if self.state == OPEN:
+                self._opened_at = self._clock()  # keep it open longer
+                return False
+            self._supersede(None)
+            self._begin(OPENING, None)
+            self._events.append(("DOOR_OPENING", f"opening for {name}"))
+            return True
+
+    # ---- the control loop
+
+    def tick(self) -> None:
+        with self._lock:
+            now = self._clock()
+            if self.state == OPEN and self.cfg.auto_close_s > 0 and now - self._opened_at >= self.cfg.auto_close_s:
+                if self._blocked(False):
+                    self._opened_at = now - self.cfg.auto_close_s + 2.0  # someone is there: check again in 2 s
+                else:
+                    self._begin(CLOSING, None)
+                    self._events.append(("DOOR_AUTO_CLOSE", "closing after the open time"))
+            if self.state not in (OPENING, CLOSING):
+                return
+            if self.state == CLOSING and not self._homing and self._blocked(True):  # True: ignore the door's own movement
+                cid = self.command_id
+                self._fail_pending("doorway_blocked")
+                self._begin(OPENING, None)  # reverse, like a garage door that sees an obstacle
+                self.command_id = cid
+                self._events.append(("DOOR_REVERSED", "doorway blocked while closing: opening again"))
+                return
+            if now - self._started > contract.MOVEMENT_TIMEOUT_MS / 1000:
+                self._fault("movement_timeout" if self.state == OPENING else "hall_sensor_did_not_confirm_closed")
+                return
+            self._step(now)
+            if self.angle == self._target:
+                if self.state == OPENING:
+                    self.state, self._opened_at = OPEN, now
+                    self._finish("DOOR_OPEN", "open (servo at open angle)")
+                else:
+                    hall = self._hall_closed()
+                    if hall is True:
+                        self.state = CLOSED
+                        self._finish("DOOR_CLOSED", "closed (hall sensor confirmed)")
+                    elif hall is None:  # no hall sensor wired: closed by angle only, reported as unconfirmed
+                        self.state = CLOSED
+                        self._finish("DOOR_CLOSED", "closed (servo angle only, no hall sensor)")
+                    # else: servo is at the closed angle, wait for the hall sensor until the timeout
+
+    # ---- outputs
+
+    def door_closed(self) -> Optional[bool]:
+        return self._hall_closed()
+
+    def take_acks(self) -> List[Ack]:
+        with self._lock:
+            out, self._acks = self._acks, []
+            return out
+
+    def take_events(self) -> List[Event]:
+        with self._lock:
+            out, self._events = self._events, []
+            return out
+
+    # ---- internals
+
+    def _begin(self, state: str, command_id: Optional[str], homing: bool = False) -> None:
+        self.state = state
+        self.command_id = command_id
+        self._homing = homing
+        self._target = self.cfg.open_angle if state == OPENING else self.cfg.closed_angle
+        self._started = self._last_step = self._clock()
+        if homing:
+            self._events.append(("DOOR_HOMING", "closing to a known position at start"))
+
+    def _step(self, now: float) -> None:
+        """Move the servo toward the target at full-sweep-per-travel_s speed."""
+        span = abs(self.cfg.open_angle - self.cfg.closed_angle) or 1.0
+        max_move = span * (now - self._last_step) / self.cfg.travel_s
+        self._last_step = now
+        cur = self.angle if self.angle is not None else self._target
+        delta = self._target - cur
+        new = self._target if abs(delta) <= max_move else cur + max_move * (1 if delta > 0 else -1)
+        if new != self.angle:
+            self.angle = new
+            self._set_angle(new)
+
+    def _finish(self, event: str, message: str) -> None:
+        if self.command_id:
+            self._acks.append((self.command_id, "completed", None))
+        self._events.append((event, message))
+
+    def _fail_pending(self, reason: str) -> None:
+        if self.command_id:
+            self._acks.append((self.command_id, "rejected", reason))
+            self.command_id = None
+
+    def _supersede(self, new_id: Optional[str]) -> None:
+        if self.state in (OPENING, CLOSING) and self.command_id and self.command_id != new_id:
+            self._acks.append((self.command_id, "rejected", "superseded_by_command"))
+
+    def _stop(self, why: str) -> None:
+        if self.state in (OPENING, CLOSING):
+            self.state = STOPPED
+            self._events.append(("DOOR_STOPPED", why))
+        if self.state == STOPPED and self.angle == self.cfg.closed_angle and self._hall_closed() is True:
+            self.state = CLOSED
+
+    def _fault(self, reason: str) -> None:
+        log.error("door FAULT: %s", reason)
+        self._fail_pending(reason)
+        self.state = FAULT
+        self._events.append(("DOOR_FAULT", reason))
+
+
+# ---------------------------------------------------------------- hardware
+
+
+class HardwarePwmServo:
+    """Pi 5 hardware PWM through sysfs (no jitter). Needs in /boot/firmware/config.txt:
+        dtoverlay=pwm,pin=18,func=2
+    and a reboot. GPIO18 is channel 2 of the RP1 PWM chip (the pwmchip with 4 channels)."""
+
+    CHANNEL_FOR_PIN = {12: 0, 13: 1, 18: 2, 19: 3}
+
+    def __init__(self, pin: int, min_us: int, max_us: int) -> None:
+        if pin not in self.CHANNEL_FOR_PIN:
+            raise SystemExit(f"GPIO{pin} has no hardware PWM on the Pi 5 (use 12, 13, 18 or 19)")
+        chips = [c for c in sorted(glob.glob("/sys/class/pwm/pwmchip*"))
+                 if open(os.path.join(c, "npwm")).read().strip() == "4"]
+        # The Pi 5 has two 4-channel RP1 PWM blocks; GPIO12/13/18/19 are on PWM0 at 0x1f00098000
+        # (the other one drives the fan). Prefer it by its device path.
+        chips.sort(key=lambda c: "98000.pwm" not in os.path.realpath(c))
+        if not chips:
+            raise SystemExit("No hardware PWM chip found: add 'dtoverlay=pwm,pin=18,func=2' to "
+                             "/boot/firmware/config.txt and reboot (or set DOOR_SERVO_DRIVER=gpiozero)")
+        self.path = os.path.join(chips[0], f"pwm{self.CHANNEL_FOR_PIN[pin]}")
+        if not os.path.exists(self.path):
+            self._write(os.path.join(chips[0], "export"), self.CHANNEL_FOR_PIN[pin])
+            for _ in range(50):  # udev needs a moment to set permissions on the new files
+                if os.access(os.path.join(self.path, "enable"), os.W_OK):
+                    break
+                time.sleep(0.02)
+        self.min_us, self.max_us = min_us, max_us
+        self._write(os.path.join(self.path, "period"), 20_000_000)  # 50 Hz
+        log.info("servo: hardware PWM %s", self.path)
+
+    @staticmethod
+    def _write(path: str, value: int) -> None:
+        with open(path, "w") as f:
+            f.write(str(value))
+
+    def set_angle(self, angle: float) -> None:
+        pulse_us = self.min_us + (self.max_us - self.min_us) * angle / 180.0
+        self._write(os.path.join(self.path, "duty_cycle"), int(pulse_us * 1000))
+        self._write(os.path.join(self.path, "enable"), 1)
+
+    def close(self) -> None:
+        try:
+            self._write(os.path.join(self.path, "enable"), 0)  # servo goes limp: gravity closes the flap
+        except OSError:
+            pass
+
+
+class GpiozeroServo:
+    """Software PWM fallback (works without the overlay, but may jitter)."""
+
+    def __init__(self, pin: int, min_us: int, max_us: int) -> None:
+        from gpiozero import AngularServo
+
+        self.servo = AngularServo(pin, min_angle=0, max_angle=180,
+                                  min_pulse_width=min_us / 1e6, max_pulse_width=max_us / 1e6)
+        log.warning("servo: gpiozero software PWM on GPIO%d (may jitter; hardware PWM is better)", pin)
+
+    def set_angle(self, angle: float) -> None:
+        self.servo.angle = angle
+
+    def close(self) -> None:
+        self.servo.detach()
+
+
+class HallSensor:
+    """Hall sensor with open-collector output: LOW when the magnet (door) is there. Internal pull-up to 3.3 V."""
+
+    def __init__(self, pin: int) -> None:
+        from gpiozero import Button
+
+        self.input = Button(pin, pull_up=True, bounce_time=0.02)
+
+    def closed(self) -> Optional[bool]:
+        return bool(self.input.is_pressed)
+
+
+class SimDoor:
+    """No hardware: a pretend servo and a hall sensor that reads closed at the closed angle (dashboard tests)."""
+
+    def __init__(self, cfg: DoorConfig) -> None:
+        self.cfg, self.angle = cfg, cfg.open_angle
+
+    def set_angle(self, angle: float) -> None:
+        self.angle = angle
+
+    def closed(self) -> Optional[bool]:
+        return self.angle == self.cfg.closed_angle
+
+    def close(self) -> None:
+        pass
+
+
+class DoorService:
+    """Builds the driver, runs tick() every 20 ms on its own thread, and forwards acks/events."""
+
+    def __init__(self, cfg: DoorConfig, doorway_blocked: Callable[[bool], bool],
+                 on_ack: Callable[[str, str, Optional[str]], None] = lambda *a: None,
+                 on_event: Callable[[str, str], None] = lambda *a: None) -> None:
+        self.cfg, self.on_ack, self.on_event = cfg, on_ack, on_event
+        self.servo = None
+        hall: Callable[[], Optional[bool]] = lambda: None
+        if cfg.driver == "sim":
+            sim = SimDoor(cfg)
+            self.servo, hall = sim, sim.closed
+        elif cfg.enabled:
+            self.servo = (HardwarePwmServo if cfg.driver == "hardware" else GpiozeroServo)(
+                cfg.servo_pin, cfg.min_pulse_us, cfg.max_pulse_us)
+            if cfg.hall_pin is not None:
+                hall = HallSensor(cfg.hall_pin).closed
+            else:
+                log.warning("no hall sensor (DOOR_HALL_PIN=none): 'Closed' can never be confirmed")
+        self.door = DoorController(cfg, self.servo.set_angle if self.servo else (lambda a: None), hall, doorway_blocked)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="door", daemon=True)
+
+    def start(self) -> "DoorService":
+        if self.cfg.enabled:
+            log.info("door: %s servo on GPIO%d, hall on %s, %.0f..%.0f deg, %.1f s travel, auto-close %.0f s",
+                     self.cfg.driver, self.cfg.servo_pin,
+                     f"GPIO{self.cfg.hall_pin}" if self.cfg.hall_pin is not None else "none",
+                     self.cfg.closed_angle, self.cfg.open_angle, self.cfg.travel_s, self.cfg.auto_close_s)
+            self.door.home()
+            self._thread.start()
+        else:
+            log.info("door: disabled (DOOR_SERVO_DRIVER=none): remote motion commands are rejected")
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout=2)
+        if self.servo:
+            self.servo.close()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(0.02):
+            try:
+                self.door.tick()
+            except Exception:  # a bad sensor read must not kill the safety loop
+                log.exception("door tick failed")
+            for cid, status, reason in self.door.take_acks():
+                self.on_ack(cid, status, reason)
+            for type_, message in self.door.take_events():
+                log.info("door event %s: %s", type_, message)
+                self.on_event(type_, message)

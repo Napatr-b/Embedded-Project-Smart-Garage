@@ -79,3 +79,22 @@ def test_send_snapshot_puts_metadata_in_headers_and_jpeg_in_body():
         assert headers["X-Face-Score"] == "0.512" and headers["X-Event-Id"] == meta["event_id"]
     finally:
         server.shutdown()
+
+
+def test_doorway_watch_motion_faces_and_stalled_camera():
+    from vision import DoorwayWatch
+
+    w = DoorwayWatch(motion_threshold=6.0, hold_s=2.0)
+    still = np.full((720, 1280, 3), 100, np.uint8)
+    moved = still.copy()
+    moved[200:600, 400:900] = 220  # someone walks in
+    w.update(0.0, still, face=False)
+    w.update(3.0, still, face=False)
+    assert not w.blocked(3.1)
+    w.update(3.2, moved, face=False)
+    assert w.blocked(3.3) and not w.blocked(3.3, faces_only=True)
+    w.update(6.0, moved, face=True)
+    assert w.blocked(6.1, faces_only=True)
+    w.update(9.0, moved, face=False)
+    assert not w.blocked(9.1)
+    assert w.blocked(12.0)  # no frame for 3 s: camera stalled, do not close
