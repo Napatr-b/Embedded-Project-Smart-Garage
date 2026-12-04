@@ -84,8 +84,18 @@ def main() -> None:
     # Door first (it is started later, once the camera can watch the doorway).
     dcfg = DoorConfig.from_env(env)
 
+    # Closing interlock (DOOR_INTERLOCK): "faces" (default) = a face in view stops closing;
+    # "motion" = any movement too (strictest); "off" = never (bench tests only).
+    interlock = env.get("DOOR_INTERLOCK", "faces").strip().lower()
+    if interlock not in ("faces", "motion", "off"):
+        raise SystemExit("DOOR_INTERLOCK must be faces, motion or off")
+    if interlock == "off":
+        log.warning("DOOR_INTERLOCK=off: the door closes even with someone in the doorway (bench tests only)")
+
     def doorway_blocked(door_moving: bool) -> bool:
-        return vision.doorway_blocked(door_moving) if vision else False  # --no-camera: no interlock
+        if interlock == "off" or not vision:  # --no-camera: nothing to watch with
+            return False
+        return vision.doorway_blocked(door_moving or interlock == "faces")
 
     def door_ack(cid: str, status: str, reason) -> None:
         if mqtt:

@@ -98,7 +98,8 @@ Wiring ([pin-map.md](../docs/pin-map.md)): servo signal → GPIO18 (pin 12), ser
 How it behaves:
 - An enrolled face opens it (one decision per visit). Open / Close / Stop on the dashboard send commands; each gets `received`, `accepted`, then `completed` (or `rejected` with a reason).
 - The servo moves over `DOOR_TRAVEL_S` (slow on purpose). Closed is only reported after the hall sensor confirms it; no confirmation within the movement timeout (6 s) = **Fault**, and motion commands are refused until the gateway restarts.
-- It closes by itself after `DOOR_AUTO_CLOSE_S`, but not while the camera sees movement or a face. A face appearing while it closes makes it open again. If the camera stalls, it does not close.
+- Opening is never blocked. Closing (auto-close or the dashboard's Close) is refused while someone is in the doorway, and a face appearing while it closes makes it open again. `DOOR_INTERLOCK=faces` (default) counts faces, `motion` also counts any movement (strictest), `off` disables it for bench tests. If the camera stalls, it does not close.
+- Manual servo test without the gateway or any rule: stop `gateway.py`, then `python3 gateway-pi/servo_test.py` (type an angle, `open`, `close`, `sweep`). It prints whether the Pi is really sending the signal, which separates software problems from wiring/power problems.
 - Stopping the gateway (Ctrl + C) or a crash turns the servo off and gravity closes the flap: keep hands clear.
 
 Without wiring, `DOOR_SERVO_DRIVER=sim` runs a pretend door so the dashboard buttons can be tried (data is marked simulated).

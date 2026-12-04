@@ -11,6 +11,21 @@ import {
   CommandTracker,
   acceptTelemetry,
 } from './services/protocol.js';
+// Plain-language reasons for the gateway's rejection codes (gateway-pi/door.py, mqtt_link.py).
+const REJECT_REASONS = {
+  doorway_blocked: 'มีคนหรือการเคลื่อนไหวหน้าประตู จึงยังไม่ปิด (กฎความปลอดภัย)',
+  actuator_disabled_no_wiring_or_feedback: 'Gateway ยังไม่ได้เปิดใช้ servo (DOOR_SERVO_DRIVER=none)',
+  fault_or_unknown_requires_local_inspection: 'ประตูอยู่ในสถานะขัดข้อง ตรวจที่ตัวเครื่องแล้วรีสตาร์ท Gateway',
+  superseded_by_command: 'ถูกแทนด้วยคำสั่งใหม่',
+  movement_timeout: 'ประตูเคลื่อนที่ไม่เสร็จในเวลาที่กำหนด',
+  hall_sensor_did_not_confirm_closed: 'เซนเซอร์ไม่ยืนยันว่าประตูปิดสนิท',
+  expired_or_future_command: 'คำสั่งหมดอายุหรือเวลาไม่ตรง (ตรวจนาฬิกาเครื่อง)',
+  duplicate_command: 'คำสั่งซ้ำ',
+  stale_command: 'คำสั่งเก่า',
+  retained_command: 'คำสั่งแบบ retained ไม่อนุญาต',
+  wrong_device_or_version: 'คำสั่งไม่ตรงกับอุปกรณ์',
+  invalid_command: 'คำสั่งไม่ถูกต้อง',
+};
 const initial = () => ({
   broker: 'connecting',
   online: false,
@@ -118,7 +133,7 @@ export function useGarage(mode, reset, login = null) {
               result === 'completed'
                 ? 'Gateway ยืนยันว่าดำเนินคำสั่งแล้ว'
                 : result === 'rejected'
-                  ? `Gateway ปฏิเสธคำสั่ง: ${p.reason || 'ไม่ระบุเหตุผล'}`
+                  ? `Gateway ปฏิเสธคำสั่ง: ${REJECT_REASONS[p.reason] || p.reason || 'ไม่ระบุเหตุผล'}`
                   : s.message,
           };
         }
