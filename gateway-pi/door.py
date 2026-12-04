@@ -279,7 +279,23 @@ class HardwarePwmServo:
                 time.sleep(0.02)
         self.min_us, self.max_us = min_us, max_us
         self._write(os.path.join(self.path, "period"), 20_000_000)  # 50 Hz
+        self._route_pin(pin)
         log.info("servo: hardware PWM %s", self.path)
+
+    @staticmethod
+    def _route_pin(pin: int) -> None:
+        """Make sure the pin is switched to its PWM function (Pi 5: GPIO18/19 = a3, GPIO12/13 = a0).
+        Without this the PWM runs but the pin stays a plain input, and the servo never moves."""
+        import subprocess
+
+        func = "a3" if pin in (18, 19) else "a0"
+        try:
+            subprocess.run(["pinctrl", "set", str(pin), func], check=True, capture_output=True, timeout=5)
+            state = subprocess.run(["pinctrl", "get", str(pin)], capture_output=True, text=True, timeout=5).stdout
+            if "PWM" not in state:
+                log.warning("GPIO%d is not in PWM mode (%s): run 'sudo pinctrl set %d %s'", pin, state.strip(), pin, func)
+        except (OSError, subprocess.SubprocessError) as e:
+            log.warning("could not switch GPIO%d to PWM (%s): run 'sudo pinctrl set %d %s'", pin, e, pin, func)
 
     @staticmethod
     def _write(path: str, value: int) -> None:
