@@ -51,11 +51,19 @@ class VisionConfig:
 
     @staticmethod
     def from_env(env: Dict[str, str]) -> "VisionConfig":
-        return VisionConfig(
+        cfg = VisionConfig(
             threshold=float(env.get("VISION_THRESHOLD", "0.37")),
             motion_threshold=float(env.get("VISION_MOTION_THRESHOLD", "6")),
+            # Timing knobs (lower = snappier for bench tests; keep the defaults for the demo)
+            absent_s=float(env.get("VISION_ABSENT_S", "3")),
+            blocked_hold_s=float(env.get("VISION_BLOCKED_HOLD_S", "2")),
+            window=int(env.get("VISION_WINDOW", "5")),
+            need=int(env.get("VISION_NEED", "3")),
             camera=int(env.get("VISION_CAMERA", "0")),
         )
+        if not 1 <= cfg.need <= cfg.window:
+            raise SystemExit("VISION_NEED must be between 1 and VISION_WINDOW")
+        return cfg
 
 
 class VisitDecider:
