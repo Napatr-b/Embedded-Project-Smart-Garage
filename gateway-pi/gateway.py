@@ -106,7 +106,10 @@ def main() -> None:
             mqtt.event(type_, message)
             mqtt.publish_telemetry()  # show the new door state right away, not at the next heartbeat
 
-    door = DoorService(dcfg, doorway_blocked, door_ack, door_event)
+    def welcome():
+        return vision.recognized_in_view() if vision else None
+
+    door = DoorService(dcfg, doorway_blocked, door_ack, door_event, welcome)
     stoppers.append(door.stop)
 
     def door_fields() -> dict:

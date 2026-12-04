@@ -16,7 +16,13 @@ class Rig:
         self.blocked = False  # movement or a face in the doorway
         self.face = False  # a face only (counts even while the door moves)
         self.cfg = DoorConfig(driver="hardware", **{"travel_s": 2.0, "auto_close_s": 10.0, **cfg})
-        self.door = DoorController(self.cfg, self.angles.append, self.hall, self.doorway, clock=lambda: self.t)
+        self.releases = 0
+        self.present = None  # name of an enrolled person in front of the camera
+        self.door = DoorController(self.cfg, self.angles.append, self.hall, self.doorway, clock=lambda: self.t,
+                                   release=self._release, welcome=lambda: self.present)
+
+    def _release(self):
+        self.releases += 1
 
     def hall(self):
         if self.hall_works is None:
@@ -195,3 +201,44 @@ def test_config_checks(env, error):
             DoorConfig.from_env(env)
     else:
         assert DoorConfig.from_env(env).hall_pin is None
+
+
+def test_hardware_pwm_falls_back_to_software_when_the_pin_is_not_routed(monkeypatch):
+    import door
+
+    def not_routed(*a):
+        raise door.PwmNotRouted("GPIO18 = input")
+
+    monkeypatch.setattr(door, "HardwarePwmServo", not_routed)
+    monkeypatch.setattr(door, "GpiozeroServo", lambda *a: "software")
+    assert door.make_servo(DoorConfig(driver="hardware")) == "software"
+
+
+def test_servo_signal_is_switched_off_while_closed_and_back_on_to_move():
+    r = Rig().homed()
+    r.run(1.0)
+    assert r.door.released and r.releases == 1
+    n = len(r.angles)
+    r.run(5)
+    assert len(r.angles) == n and r.releases == 1  # no signal, no jitter, while it rests closed
+    r.door.request("c1", "open")
+    r.run(0.1)
+    assert not r.door.released and len(r.angles) > n  # signal back on to move
+    r.run(3)
+    assert r.door.state == OPEN and not r.door.released  # holds the flap while open
+
+
+def test_enrolled_person_still_in_front_opens_the_closed_door():
+    r = Rig(auto_close_s=0).homed()
+    r.present = "patr"
+    r.run(1.0)
+    assert r.door.state == CLOSED  # short pause after closing first (no open/close fight)
+    r.run(1.5)
+    assert r.door.state in (OPENING, OPEN)
+    assert ("DOOR_OPENING", "opening for patr") in r.door.take_events()
+
+
+def test_nobody_in_front_keeps_it_closed():
+    r = Rig().homed()
+    r.run(10)
+    assert r.door.state == CLOSED

@@ -236,6 +236,7 @@ class Vision:
         self.doorway = DoorwayWatch(cfg.motion_threshold, cfg.blocked_hold_s)
         self.camera = Camera(cfg.camera)
         self.frames = 0
+        self._last_match: Tuple[Optional[str], float] = (None, -1e9)  # latest enrolled face seen, and when
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="vision", daemon=True)
 
@@ -250,6 +251,11 @@ class Vision:
         self._stop.set()
         self._thread.join(timeout=2)
         self.camera.stop()
+
+    def recognized_in_view(self, within_s: float = 1.0) -> Optional[str]:
+        """Name of an enrolled person seen in the last `within_s` seconds, else None."""
+        name, when = self._last_match
+        return name if time.monotonic() - when <= within_s else None
 
     def doorway_blocked(self, door_moving: bool = False) -> bool:
         return self.doorway.blocked(time.monotonic(), faces_only=door_moving)
@@ -269,6 +275,8 @@ class Vision:
             except cv2.error:  # one bad frame must not stop Face Recognition for the rest of the run
                 log.exception("vision failed on one frame, skipping it")
                 continue
+            if result is not None and result[0] is not None:
+                self._last_match = (result[0], now)
             decision = self.decider.update(now, result)
             if decision:
                 try:

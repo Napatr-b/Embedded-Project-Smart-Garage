@@ -12,13 +12,14 @@ so you can tell a software problem (signal not sent) from a wiring/power problem
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
 import time
 
 from cloud_api import DEFAULT_ENV, load_env
-from door import DoorConfig, GpiozeroServo, HardwarePwmServo
+from door import DoorConfig, HardwarePwmServo, make_servo
 
 
 def status(servo, cfg: DoorConfig) -> None:
@@ -44,9 +45,10 @@ def main() -> None:
     cfg = DoorConfig.from_env({**env, "DOOR_SERVO_DRIVER": "hardware" if driver == "none" else driver})
     if cfg.driver == "sim":
         raise SystemExit("DOOR_SERVO_DRIVER=sim has no real servo: set hardware or gpiozero in .env")
-    servo = (HardwarePwmServo if cfg.driver == "hardware" else GpiozeroServo)(
-        cfg.servo_pin, cfg.min_pulse_us, cfg.max_pulse_us)
-    print(f"Servo on GPIO{cfg.servo_pin} ({cfg.driver}), closed={cfg.closed_angle:.0f} open={cfg.open_angle:.0f}. "
+    logging.basicConfig(level=logging.INFO, format="%(levelname).1s %(name)s: %(message)s")
+    servo = make_servo(cfg)
+    kind = "hardware PWM" if isinstance(servo, HardwarePwmServo) else "software PWM (gpiozero)"
+    print(f"Servo on GPIO{cfg.servo_pin} ({kind}), closed={cfg.closed_angle:.0f} open={cfg.open_angle:.0f}. "
           "Make sure gateway.py is NOT running.")
 
     def go(angle: float) -> None:

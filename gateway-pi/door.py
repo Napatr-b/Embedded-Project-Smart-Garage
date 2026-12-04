@@ -84,9 +84,16 @@ class DoorController:
 
     def __init__(self, cfg: DoorConfig, set_angle: Callable[[float], None],
                  hall_closed: Callable[[], Optional[bool]], doorway_blocked: Callable[[bool], bool],
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 release: Callable[[], None] = lambda: None,
+                 welcome: Callable[[], Optional[str]] = lambda: None) -> None:
+        """release(): stop the servo signal (no jitter, no power) while the door rests closed.
+        welcome(): name of an enrolled person in front of the camera right now, or None."""
         self.cfg = cfg
         self._set_angle, self._hall_closed, self._blocked, self._clock = set_angle, hall_closed, doorway_blocked, clock
+        self._release, self._welcome = release, welcome
+        self._closed_at = 0.0
+        self.released = False  # servo signal off (door resting closed)
         self._lock = threading.RLock()
         self.state = UNKNOWN
         self.angle: Optional[float] = None  # last commanded servo angle
@@ -156,6 +163,18 @@ class DoorController:
                 else:
                     self._begin(CLOSING, None)
                     self._events.append(("DOOR_AUTO_CLOSE", "closing after the open time"))
+            if self.state == CLOSED:
+                # Resting closed: gravity holds the flap, so switch the servo signal off (no jitter, no hum).
+                if not self.released and now - self._closed_at >= 0.5:
+                    self._release()
+                    self.released = True
+                # An enrolled person is (still) in front of the door: open for them. Covers someone who
+                # stays in view while the door closes, not only the first sighting of a visit.
+                name = self._welcome() if now - self._closed_at >= 2.0 else None
+                if name:
+                    self._begin(OPENING, None)
+                    self._events.append(("DOOR_OPENING", f"opening for {name}"))
+                    return
             if self.state not in (OPENING, CLOSING):
                 return
             if self.state == CLOSING and not self._homing and self._blocked(True):  # True: ignore the door's own movement
@@ -176,10 +195,10 @@ class DoorController:
                 else:
                     hall = self._hall_closed()
                     if hall is True:
-                        self.state = CLOSED
+                        self.state, self._closed_at, self.released = CLOSED, now, False
                         self._finish("DOOR_CLOSED", "closed (hall sensor confirmed)")
                     elif hall is None:  # no hall sensor wired: closed by angle only, reported as unconfirmed
-                        self.state = CLOSED
+                        self.state, self._closed_at, self.released = CLOSED, now, False
                         self._finish("DOOR_CLOSED", "closed (servo angle only, no hall sensor)")
                     # else: servo is at the closed angle, wait for the hall sensor until the timeout
 
@@ -217,9 +236,10 @@ class DoorController:
         cur = self.angle if self.angle is not None else self._target
         delta = self._target - cur
         new = self._target if abs(delta) <= max_move else cur + max_move * (1 if delta > 0 else -1)
-        if new != self.angle:
+        if new != self.angle or self.released:
             self.angle = new
-            self._set_angle(new)
+            self._set_angle(new)  # also switches the signal back on after a release
+            self.released = False
 
     def _finish(self, event: str, message: str) -> None:
         if self.command_id:
@@ -252,6 +272,10 @@ class DoorController:
 # ---------------------------------------------------------------- hardware
 
 
+class PwmNotRouted(RuntimeError):
+    """Hardware PWM is running but the pin is not connected to it."""
+
+
 class HardwarePwmServo:
     """Pi 5 hardware PWM through sysfs (no jitter). Needs in /boot/firmware/config.txt:
         dtoverlay=pwm,pin=18,func=2
@@ -261,15 +285,15 @@ class HardwarePwmServo:
 
     def __init__(self, pin: int, min_us: int, max_us: int) -> None:
         if pin not in self.CHANNEL_FOR_PIN:
-            raise SystemExit(f"GPIO{pin} has no hardware PWM on the Pi 5 (use 12, 13, 18 or 19)")
+            raise PwmNotRouted(f"GPIO{pin} has no hardware PWM on the Pi 5 (use 12, 13, 18 or 19)")
         chips = [c for c in sorted(glob.glob("/sys/class/pwm/pwmchip*"))
                  if open(os.path.join(c, "npwm")).read().strip() == "4"]
         # The Pi 5 has two 4-channel RP1 PWM blocks; GPIO12/13/18/19 are on PWM0 at 0x1f00098000
         # (the other one drives the fan). Prefer it by its device path.
         chips.sort(key=lambda c: "98000.pwm" not in os.path.realpath(c))
         if not chips:
-            raise SystemExit("No hardware PWM chip found: add 'dtoverlay=pwm,pin=18,func=2' to "
-                             "/boot/firmware/config.txt and reboot (or set DOOR_SERVO_DRIVER=gpiozero)")
+            raise PwmNotRouted("no hardware PWM chip found (add 'dtoverlay=pwm,pin=18,func=2' to "
+                               "/boot/firmware/config.txt and reboot)")
         self.path = os.path.join(chips[0], f"pwm{self.CHANNEL_FOR_PIN[pin]}")
         if not os.path.exists(self.path):
             self._write(os.path.join(chips[0], "export"), self.CHANNEL_FOR_PIN[pin])
@@ -285,17 +309,19 @@ class HardwarePwmServo:
     @staticmethod
     def _route_pin(pin: int) -> None:
         """Make sure the pin is switched to its PWM function (Pi 5: GPIO18/19 = a3, GPIO12/13 = a0).
-        Without this the PWM runs but the pin stays a plain input, and the servo never moves."""
+        Without this the PWM runs but the pin stays a plain input and the servo never moves, so this
+        raises PwmNotRouted and the caller falls back to software PWM."""
         import subprocess
 
         func = "a3" if pin in (18, 19) else "a0"
         try:
-            subprocess.run(["pinctrl", "set", str(pin), func], check=True, capture_output=True, timeout=5)
+            subprocess.run(["pinctrl", "set", str(pin), func], capture_output=True, timeout=5)
             state = subprocess.run(["pinctrl", "get", str(pin)], capture_output=True, text=True, timeout=5).stdout
-            if "PWM" not in state:
-                log.warning("GPIO%d is not in PWM mode (%s): run 'sudo pinctrl set %d %s'", pin, state.strip(), pin, func)
         except (OSError, subprocess.SubprocessError) as e:
-            log.warning("could not switch GPIO%d to PWM (%s): run 'sudo pinctrl set %d %s'", pin, e, pin, func)
+            raise PwmNotRouted(f"could not check GPIO{pin}: {e}")
+        if "PWM" not in state:
+            raise PwmNotRouted(f"GPIO{pin} is not in PWM mode ({state.strip()}); the overlay "
+                               f"'dtoverlay=pwm,pin=18,func=2' in /boot/firmware/config.txt fixes this after a reboot")
 
     @staticmethod
     def _write(path: str, value: int) -> None:
@@ -359,12 +385,24 @@ class SimDoor:
         pass
 
 
+def make_servo(cfg: DoorConfig):
+    """The servo driver for cfg.driver. 'hardware' falls back to software PWM (gpiozero) when the pin
+    is not routed to the PWM block, the case where the signal is generated but never reaches the servo."""
+    if cfg.driver == "hardware":
+        try:
+            return HardwarePwmServo(cfg.servo_pin, cfg.min_pulse_us, cfg.max_pulse_us)
+        except PwmNotRouted as e:
+            log.warning("hardware PWM not usable: %s. Using software PWM (gpiozero) instead.", e)
+    return GpiozeroServo(cfg.servo_pin, cfg.min_pulse_us, cfg.max_pulse_us)
+
+
 class DoorService:
     """Builds the driver, runs tick() every 20 ms on its own thread, and forwards acks/events."""
 
     def __init__(self, cfg: DoorConfig, doorway_blocked: Callable[[bool], bool],
                  on_ack: Callable[[str, str, Optional[str]], None] = lambda *a: None,
-                 on_event: Callable[[str, str], None] = lambda *a: None) -> None:
+                 on_event: Callable[[str, str], None] = lambda *a: None,
+                 welcome: Callable[[], Optional[str]] = lambda: None) -> None:
         self.cfg, self.on_ack, self.on_event = cfg, on_ack, on_event
         self.servo = None
         hall: Callable[[], Optional[bool]] = lambda: None
@@ -372,13 +410,14 @@ class DoorService:
             sim = SimDoor(cfg)
             self.servo, hall = sim, sim.closed
         elif cfg.enabled:
-            self.servo = (HardwarePwmServo if cfg.driver == "hardware" else GpiozeroServo)(
-                cfg.servo_pin, cfg.min_pulse_us, cfg.max_pulse_us)
+            self.servo = make_servo(cfg)
             if cfg.hall_pin is not None:
                 hall = HallSensor(cfg.hall_pin).closed
             else:
                 log.warning("no hall sensor (DOOR_HALL_PIN=none): 'Closed' can never be confirmed")
-        self.door = DoorController(cfg, self.servo.set_angle if self.servo else (lambda a: None), hall, doorway_blocked)
+        self.door = DoorController(cfg, self.servo.set_angle if self.servo else (lambda a: None), hall,
+                                   doorway_blocked, release=self.servo.close if self.servo else (lambda: None),
+                                   welcome=welcome)
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="door", daemon=True)
 
