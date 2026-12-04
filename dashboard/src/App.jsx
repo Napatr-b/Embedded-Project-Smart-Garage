@@ -9,7 +9,7 @@ import EventLog from './components/EventLog.jsx';
 
 const doors = { Closed: 'ปิดอยู่', Opening: 'กำลังเปิด', Open: 'เปิดอยู่', Closing: 'กำลังปิด', Stopped: 'หยุดกลางทาง', Fault: 'ขัดข้อง', Unknown: 'ไม่ทราบสถานะ' };
 const brokerLabels = { connected: 'เชื่อมต่อแล้ว', connecting: 'กำลังเชื่อมต่อ', reconnecting: 'กำลังเชื่อมต่อใหม่', disconnected: 'ออฟไลน์', unconfigured: 'ยังไม่ตั้งค่า', error: 'เชื่อมต่อผิดพลาด', login_required: 'ต้องเข้าสู่ระบบ', auth_failed: 'รหัสผ่านไม่ถูกต้อง' };
-const FACE_EVENTS = ['FACE_MATCHED', 'FACE_UNKNOWN'];
+const FACE_EVENTS = ['FACE_MATCHED', 'FACE_RECOGNIZED', 'FACE_UNKNOWN'];
 const isDemo = new URLSearchParams(window.location.search).get('mode') === 'demo';
 
 function BrokerLogin({ failed, onLogin }) {
@@ -40,8 +40,11 @@ export default function App() {
   const gateway = s.online && fresh(s.statusAt, now);
   const stored = parking.data?.state;
   const occupied = stored === 'OCCUPIED' ? true : stored === 'VACANT' ? false : (d.occupied ?? null);
-  const lastFace = s.events.find((e) => FACE_EVENTS.includes(e.type));
-  const recognized = lastFace?.type === 'FACE_MATCHED';
+  const faceEvents = s.events.filter((e) => FACE_EVENTS.includes(e.type));
+  const lastFace = faceEvents[0];
+  const recognized = ['FACE_MATCHED', 'FACE_RECOGNIZED'].includes(lastFace?.type);
+  const doorEvents = s.events.filter((e) => e.type?.startsWith('DOOR_'));
+  const healthy = gateway && !parking.failed;
 
   function resetDemo() { setOffline(false); setPaused(false); setReset((n) => n + 1); }
 
@@ -57,6 +60,7 @@ export default function App() {
       {!isDemo && ['login_required', 'auth_failed'].includes(s.broker) && <BrokerLogin failed={s.broker === 'auth_failed'} onLogin={signIn} />}
       <section className="status-row" aria-label="สถานะระบบ"><div className="status-item"><span>Broker</span><strong>{brokerLabels[s.broker] || s.broker}</strong><i className={s.broker === 'connected' ? 'ok' : 'warn'} /></div><div className="status-item"><span>Gateway {d.deviceId || ''}</span><strong>{gateway ? 'ออนไลน์' : s.statusAt ? 'ออฟไลน์' : 'ไม่ทราบ'}</strong><i className={gateway ? 'ok' : 'warn'} /></div><div className="status-item"><span>ข้อมูลเซนเซอร์</span><strong>{stale ? 'ข้อมูลเก่า' : 'เป็นปัจจุบัน'}</strong><i className={stale ? 'warn' : 'ok'} /></div></section>
       {!ready && <p className="alert" role="status">ยังส่งคำสั่งไม่ได้ · รอการเชื่อมต่อ Gateway</p>}
+      <section className="insight-row" aria-label="สรุปกิจกรรม"><article><span className="insight-icon purple">◉</span><div><small>ผู้มาเยือน</small><strong>{faceEvents.length}<em> ครั้ง</em></strong></div></article><article><span className="insight-icon coral">↕</span><div><small>การเปลี่ยนแปลงประตู</small><strong>{doorEvents.length}<em> ครั้ง</em></strong></div></article><article><span className="insight-icon mint">✓</span><div><small>สุขภาพระบบ</small><strong>{healthy ? 'ปกติ' : 'ตรวจสอบ'} </strong></div></article></section>
       <section className="hero-grid">
         <article className="card control-card"><div className="card-heading"><div><span className="eyebrow">ประตูโรงจอดรถ</span><h2>ควบคุมประตู</h2></div><Badge tone={door === 'Fault' ? 'danger' : door === 'Unknown' ? 'neutral' : 'good'}>{doors[door]}</Badge></div><div className="door-status-board"><div className={`status-orb ${door === 'Fault' ? 'fault' : door === 'Open' ? 'open' : ''}`}><span>{door === 'Open' ? 'เปิด' : door === 'Closed' ? 'ปิด' : '...'}</span></div><div><strong>{doors[door]}</strong><span>{d.doorClosed == null ? 'รอข้อมูลจากเซนเซอร์' : d.doorClosed ? 'เซนเซอร์ยืนยันว่าปิดสนิท' : 'เซนเซอร์พบว่าประตูยังไม่ปิด'}</span></div></div><div className="controls"><button className="primary" disabled={!ready || ['Fault', 'Unknown', 'Open'].includes(door)} onClick={() => command('open')}>เปิดประตู</button><button className="secondary" disabled={!ready || ['Fault', 'Unknown', 'Closed'].includes(door)} onClick={() => command('close')}>ปิดประตู</button><button className="stop" disabled={!ready} onClick={() => command('stop')}>หยุด</button></div><div className="command-message" role="status" aria-live="polite">{s.pending ? `กำลังรอยืนยัน ${s.pending.action}` : s.message || 'พร้อมรับคำสั่ง'}</div></article>
         <div className="side-grid">
@@ -64,6 +68,7 @@ export default function App() {
           <article className="card parking-card"><div className="card-heading"><div><span className="eyebrow">พื้นที่จอดรถ</span><h2>ช่องจอด</h2></div><Badge tone={occupied == null ? 'neutral' : occupied ? 'warn' : 'good'}>{occupied == null ? 'ไม่ทราบ' : occupied ? 'มีรถ' : 'ว่าง'}</Badge></div><div className="parking-content"><div className={`parking-visual ${occupied ? 'occupied' : ''}`}><span>{occupied ? '●' : '—'}</span></div><div><strong>{occupied ? 'มีรถจอดอยู่' : occupied === false ? 'พร้อมใช้งาน' : 'รอข้อมูล'}</strong><p>{value(d.distanceCm, 1)} {d.distanceCm == null ? '' : 'ซม.'}</p><small>ระยะจากเซนเซอร์</small></div></div></article>
         </div>
       </section>
+      <section className="support-grid"><article className="card history-card"><div className="card-heading"><div><span className="eyebrow">ประวัติกล้อง</span><h2>ผู้มาเยือนล่าสุด</h2></div><span className="subtle">{faceEvents.length} รายการ</span></div><div className="history-list">{faceEvents.slice(0, 4).map((event) => <a className="history-item" href={event.imageUrl || '#'} target="_blank" rel="noreferrer" key={event.id || event.timestamp}><span className="history-thumb">{event.imageUrl ? <img src={event.imageUrl} alt="ภาพผู้มาเยือน" /> : '—'}</span><span><strong>{['FACE_MATCHED', 'FACE_RECOGNIZED'].includes(event.type) ? 'ผู้ใช้ที่ลงทะเบียน' : 'ผู้มาเยือนไม่รู้จัก'}</strong><small>{thaiTime(event.timestamp, true)}</small></span><i>›</i></a>)}{!faceEvents.length && <p className="empty">ยังไม่มีประวัติจากกล้อง</p>}</div></article><article className="card health-card"><div className="card-heading"><div><span className="eyebrow">สถานะอุปกรณ์</span><h2>Device health</h2></div><span className={`health-pill ${healthy ? 'healthy' : ''}`}><i />{healthy ? 'Healthy' : 'Check'}</span></div><div className="health-list"><div><span>MQTT Broker</span><strong>{brokerLabels[s.broker] || s.broker}</strong></div><div><span>Gateway</span><strong>{gateway ? 'Online' : 'Offline'}</strong></div><div><span>Supabase / Parking API</span><strong>{parking.failed ? 'ไม่ตอบสนอง' : isDemo ? 'Demo mode' : 'พร้อมใช้งาน'}</strong></div></div></article></section>
       <section className="metrics" aria-label="ค่าเซนเซอร์"><Metric label="อุณหภูมิ" number={value(d.temperature, 1)} unit="°C" note="DHT" icon="°" /><Metric label="ความชื้น" number={value(d.humidity, 1)} unit="%" note="DHT" icon="≈" /><Metric label="แสง" number={value(d.ldrRaw)} unit="raw" note="LDR" icon="☼" /><Metric label="ไฟ" number={d.ledOn == null ? '—' : d.ledOn ? 'เปิด' : 'ปิด'} unit="" note="อัตโนมัติ" icon="✦" /><Metric label="อากาศ" number={value(d.aqi)} unit="AQI" note={`eCO2 ${value(d.eco2Ppm)} ppm`} icon="≋" /></section>
       <Trend samples={s.samples} />
       {isDemo && <section className="demo-tools"><div><span className="eyebrow">ทดลองระบบ</span><h2>จำลองสถานการณ์</h2></div><div className="tool-buttons"><button aria-pressed={offline} onClick={() => { simulate('offline'); setOffline(!offline); }}>{offline ? 'เชื่อมต่อ Gateway' : 'Gateway offline'}</button><button aria-pressed={paused} onClick={() => { simulate('stale'); setPaused(!paused); }}>{paused ? 'ส่งข้อมูลต่อ' : 'พักข้อมูล'}</button><button onClick={() => simulate('fault')}>{door === 'Fault' ? 'รีเซ็ต Fault' : 'จำลอง Fault'}</button><button onClick={() => simulate('access')}>จำลองรถเข้า / ออก</button></div></section>}
