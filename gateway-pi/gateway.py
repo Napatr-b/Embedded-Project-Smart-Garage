@@ -84,7 +84,7 @@ def main() -> None:
     # Door first (it is started later, once the camera can watch the doorway).
     dcfg = DoorConfig.from_env(env)
 
-    # Closing interlock (DOOR_INTERLOCK): "faces" (default) = a face in view stops closing;
+    # Closing interlock (DOOR_INTERLOCK) for automatic closes: "faces" (default) = a face in view stops closing;
     # "motion" = any movement too (strictest); "off" = never (bench tests only).
     interlock = env.get("DOOR_INTERLOCK", "faces").strip().lower()
     if interlock not in ("faces", "motion", "off"):
@@ -122,6 +122,11 @@ def main() -> None:
             "commandId": d.command_id,
             "commandedServoAngle": None if d.angle is None else round(d.angle, 1),
             "actuatorEnabled": dcfg.enabled and dcfg.driver != "sim",
+            # Countdown for the dashboard: seconds until the open door closes by itself (None = not counting)
+            # and why it is open (remote = held from the dashboard, face, car = car just parked/left).
+            "autoCloseInS": None if (t := d.seconds_to_close()) is None else round(t),
+            "holdReason": d.hold_reason if d.state == "Open" else None,
+            "waitingForCar": d.waiting_for_car,
         }
 
     def live_fields() -> dict:
@@ -151,13 +156,16 @@ def main() -> None:
             return "completed", None
         # enroll: progress and the result arrive later as events + a final ack with the same commandId
 
-        def progress(type_: str, message: str) -> None:
-            if mqtt:
-                mqtt.event(type_, message, command_id=cid)
+        def progress(type_: str, message: str, info: dict) -> None:
+            # info (step, hint code, counts) lets the dashboard speak the prompt: the person is looking at the
+            # camera, not the screen. ENROLL_FAILED is sent once, by done() below.
+            if mqtt and type_ != "ENROLL_FAILED":
+                mqtt.event(type_, message, command_id=cid, enroll=info)
 
         def done(ok: bool, message: str) -> None:
             if mqtt:
-                mqtt.event("ENROLL_DONE" if ok else "ENROLL_FAILED", message, command_id=cid)
+                mqtt.event("ENROLL_DONE" if ok else "ENROLL_FAILED", message, command_id=cid,
+                           enroll={"step": "done" if ok else "failed"})
                 mqtt.ack(cid, "completed" if ok else "rejected", None if ok else "enroll_failed")
                 mqtt.publish_telemetry()
 
@@ -208,12 +216,17 @@ def main() -> None:
         snapshots = SnapshotService(api).start()
         stoppers.append(snapshots.stop)
 
+        # eventId of the last "unknown visitor" event: if the same visit is recognised a moment later
+        # (VisitDecider.late), the recognised event replaces it on the dashboard.
+        last_unknown = {"event_id": None}
+        replaced = {}  # event_id of a late recognition -> the unknown event it replaces (kept for the photo update)
+
         def face_event(meta, image_url=None) -> None:
             if mqtt:
                 known = meta["event_type"] == RECOGNIZED
                 mqtt.event("FACE_MATCHED" if known else "FACE_UNKNOWN",
                            str(meta["face_name"]) if known else "unknown visitor", image_url,
-                           event_id=str(meta["event_id"]))
+                           event_id=str(meta["event_id"]), replaces_event_id=replaced.get(str(meta["event_id"])))
 
         def on_uploaded(meta, image_url: str) -> None:
             # Same eventId as the instant event: the dashboard adds the photo to that entry.
@@ -223,12 +236,20 @@ def main() -> None:
 
         def on_decision(decision, frame, boxes) -> None:
             kind, name, score = decision
+            late = vision.decider.late if vision else False
             label = name if kind == "RECOGNIZED" else "UNKNOWN"
-            log.info("face at the entrance: %s (score %.3f)", label, score)
+            log.info("face at the entrance: %s (score %.3f)%s", label, score,
+                     " - corrects the earlier UNKNOWN" if late else "")
             if kind == "RECOGNIZED" and door.door.face_recognized(name):  # M4 closed loop: face -> door
                 log.info("door opening for %s", name)
             meta = snapshots.submit(RECOGNIZED if kind == "RECOGNIZED" else UNKNOWN, name, score,
                                     encode_snapshot(frame, boxes, label))
+            if kind == "UNKNOWN":
+                last_unknown["event_id"] = str(meta["event_id"])
+            elif late and last_unknown["event_id"]:
+                replaced[str(meta["event_id"])] = last_unknown["event_id"]
+                if len(replaced) > 50:
+                    replaced.pop(next(iter(replaced)))
             face_event(meta)  # show the visitor on the dashboard now; the photo follows after upload
 
         vision = Vision(VisionConfig.from_env(env), on_decision).start()

@@ -85,8 +85,26 @@ def test_without_a_hall_sensor_closed_is_by_angle_only():
     assert r.door.state == CLOSED and r.door.door_closed() is None  # dashboard shows it as unconfirmed
 
 
-def test_close_is_refused_while_someone_is_in_the_doorway():
+def test_dashboard_close_works_with_someone_in_view():
     r = Rig().homed()
+    r.door.request("c1", "open")
+    r.run(2.5)
+    r.face = True  # a stranger in front of the camera: the owner's Close still goes ahead
+    assert r.door.request("c2", "close") == ("accepted", None)
+    r.run(2.5)
+    assert r.door.state == CLOSED
+
+
+def test_dashboard_open_works_with_a_stranger_in_view():
+    r = Rig().homed()
+    r.face = r.blocked = True
+    assert r.door.request("c1", "open") == ("accepted", None)
+    r.run(2.5)
+    assert r.door.state == OPEN
+
+
+def test_close_is_refused_while_someone_is_in_the_doorway_when_configured():
+    r = Rig(remote_camera_check=True).homed()
     r.door.request("c1", "open")
     r.run(2.5)
     r.blocked = True
@@ -94,8 +112,19 @@ def test_close_is_refused_while_someone_is_in_the_doorway():
     assert r.door.state == OPEN
 
 
-def test_closing_door_reopens_when_a_face_appears():
-    r = Rig().homed()
+def test_automatic_close_reopens_when_a_face_appears():
+    r = Rig(auto_close_s=5).homed()
+    r.door.face_recognized("patr")
+    r.run(2.5 + 5 + 0.5)  # open, wait, start closing
+    assert r.door.state == CLOSING
+    r.face = True
+    r.run(0.1)
+    assert r.door.state == OPENING
+    assert any(e[0] == "DOOR_REVERSED" for e in r.door.take_events())
+
+
+def test_closing_door_reopens_when_a_face_appears_when_configured():
+    r = Rig(remote_camera_check=True).homed()
     r.door.request("c1", "open")
     r.run(2.5)
     r.door.take_acks()
@@ -135,7 +164,7 @@ def test_stop_freezes_mid_travel():
 
 def test_auto_close_waits_while_the_doorway_is_busy():
     r = Rig(auto_close_s=10).homed()
-    r.door.request("c1", "open")
+    r.door.face_recognized("patr")
     r.run(2.5)
     r.blocked = True
     r.run(12)
@@ -313,3 +342,63 @@ def test_wait_works_with_auto_close_disabled():
     r.door.parking_changed(True)
     r.run(5)
     assert r.door.state == CLOSED
+
+
+def test_remote_open_holds_for_the_hold_time_with_a_countdown():
+    r = Rig(remote_hold_s=300).homed()
+    r.door.request("c1", "open")
+    r.run(2.5)
+    assert r.door.state == OPEN and r.door.hold_reason == "remote"
+    assert 299 <= r.door.seconds_to_close() <= 300
+    r.run(290)
+    assert r.door.state == OPEN and r.door.seconds_to_close() < 10
+    r.run(12)
+    assert r.door.state == CLOSING or r.door.state == CLOSED
+    assert any(e[0] == "DOOR_AUTO_CLOSE" for e in r.door.take_events())
+
+
+def test_pressing_open_again_restarts_the_hold():
+    r = Rig(remote_hold_s=60).homed()
+    r.door.request("c1", "open")
+    r.run(50)
+    assert r.door.request("c2", "open") == ("accepted", None)
+    assert ("c2", "completed", None) in r.door.take_acks()
+    r.run(30)
+    assert r.door.state == OPEN and r.door.seconds_to_close() > 25
+
+
+def test_face_does_not_shorten_a_remote_hold():
+    r = Rig(remote_hold_s=300, auto_close_s=10).homed()
+    r.door.request("c1", "open")
+    r.run(2.5)
+    r.door.face_recognized("patr")
+    r.run(30)
+    assert r.door.state == OPEN and r.door.hold_reason == "remote"
+
+
+def test_face_open_counts_down_the_short_open_time():
+    r = Rig(auto_close_s=10).homed()
+    r.door.face_recognized("patr")
+    r.run(2.5)
+    assert r.door.hold_reason == "face" and 9 <= r.door.seconds_to_close() <= 10
+
+
+def test_remote_hold_is_capped_even_waiting_for_a_car():
+    r = Rig(remote_hold_s=60, hold_until_car="remote").homed()
+    r.door.request("c1", "open")
+    r.run(70)
+    assert r.door.state == CLOSED  # no car came: closed after the hold time
+
+
+def test_stop_while_open_cancels_the_automatic_close():
+    r = Rig(remote_hold_s=20).homed()
+    r.door.request("c1", "open")
+    r.run(3)
+    r.door.request("s1", "stop")
+    r.run(30)
+    assert r.door.state == OPEN and r.door.seconds_to_close() is None
+
+
+def test_closed_door_has_no_countdown():
+    r = Rig().homed()
+    assert r.door.seconds_to_close() is None and r.door.hold_reason is None

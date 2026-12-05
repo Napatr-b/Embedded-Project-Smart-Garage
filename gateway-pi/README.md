@@ -15,7 +15,7 @@ Python: standard library, plus OpenCV (`python3-opencv`) for the camera parts. R
 | `mqtt_link.py` | MQTT over TLS to the broker: status (+ Last Will), telemetry snapshot every 3 s, events, and commands checked by `CommandGuard` with acks |
 | `contract_generated.py` | Topic prefix and timings from `docs/contract.json` (made by `node tools/sync-contract.mjs`, do not edit) |
 | `cloud_api.py` | `.env` settings and HTTPS calls to the Vercel API with the device token |
-| `enroll.py`, `*_check.py` | Enroll a face; bench checks for the camera, detection and recognition (docs/test-plan.md) |
+| `enrollment.py`, `enroll.py`, `*_check.py` | Guided face enrollment (ready → straight → left → right, spoken by the dashboard), its command-line version, and bench checks for the camera, detection and recognition (docs/test-plan.md) |
 | `.env.example` | Settings template. Copy to `.env` on the Pi (git-ignored) |
 | `tests/` | pytest: frames checked against `shared/protocol/test-vectors.json` (made by the C code), tracker logic, end-to-end UDP with simulated loss |
 
@@ -96,10 +96,12 @@ Wiring ([pin-map.md](../docs/pin-map.md)): servo signal → GPIO18 (pin 12), ser
 3. `python3 gateway-pi/gateway.py`: at start the door "homes" (servo to the closed angle) and the log shows `door: Closed, hall True`. If it says `hall False` with the door shut, the magnet is too far from the sensor or the output is not low with the magnet near.
 
 How it behaves:
-- An enrolled face opens it (one decision per visit). Open / Close / Stop on the dashboard send commands; each gets `received`, `accepted`, then `completed` (or `rejected` with a reason).
+- An enrolled face opens it (one decision per visit). The dashboard's Open/Close toggle and Stop send commands; each gets `received`, `accepted`, then `completed` (or `rejected` with a reason).
 - The servo moves over `DOOR_TRAVEL_S` (slow on purpose). Closed is only reported after the hall sensor confirms it; no confirmation within the movement timeout (6 s) = **Fault**, and motion commands are refused until the gateway restarts.
-- Opening is never blocked. Closing (auto-close or the dashboard's Close) is refused while someone is in the doorway, and a face appearing while it closes makes it open again. `DOOR_INTERLOCK=faces` (default) counts faces, `motion` also counts any movement (strictest), `off` disables it for bench tests. If the camera stalls, it does not close.
-- Opened from the dashboard, the door waits for a car: no auto-close until the bay ultrasonic sees a car park (or leave), then it closes after `DOOR_CLOSE_AFTER_CAR_S`. `DOOR_HOLD_UNTIL_CAR=always` does the same for face opens, `off` disables it. Needs the sensor node's ultrasonic.
+- Opening is never blocked, also not by a stranger in front of the camera. Closes the gateway starts itself (auto-close, car parked) wait while someone is in the doorway, and a face appearing while it closes makes it open again. `DOOR_INTERLOCK=faces` (default) counts faces, `motion` also counts any movement (strictest), `off` disables it for bench tests. If the camera stalls, it does not close by itself.
+- The dashboard's Close is the operator's decision: the camera does not hold it back (the camera watches the approach, not the swing of the flap). `DOOR_REMOTE_CAMERA_CHECK=1` applies the doorway check to it too. Stop always works.
+- The dashboard's Open holds the door for `DOOR_REMOTE_HOLD_S` (5 min), until Close, or until the bay ultrasonic sees a car park or leave (then it closes after `DOOR_CLOSE_AFTER_CAR_S`; `DOOR_HOLD_UNTIL_CAR=off` ignores the car, `always` also waits for a car after a face open). The page shows the countdown; Open again (or "ต่อเวลา 5 นาที") restarts it. Stop while open cancels the automatic close.
+- A face that is not recognised straight away is only reported as unknown after `VISION_UNKNOWN_AFTER_S` (2 s). If the same visit is recognised later, the door opens and the dashboard replaces the "unknown visitor" entry.
 - The servo signal is off while the door rests closed (no jitter); with hardware PWM (overlay) it is steady while open too.
 - Manual servo test without the gateway or any rule: stop `gateway.py`, then `python3 gateway-pi/servo_test.py` (type an angle, `open`, `close`, `sweep`). It prints whether the Pi is really sending the signal, which separates software problems from wiring/power problems.
 - Stopping the gateway (Ctrl + C) or a crash turns the servo off and gravity closes the flap: keep hands clear.

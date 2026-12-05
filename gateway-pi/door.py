@@ -4,9 +4,13 @@ States: Unknown, Closed, Opening, Open, Closing, Stopped, Fault (docs/integratio
 
 Safety rules (rubric 4.3, design review issue 1):
 - The servo moves slowly: the angle is ramped over DOOR_TRAVEL_S, never jumped.
-- Closing never starts while the doorway is blocked (movement or a face in the camera view), and a closing
-  door that sees a face appear opens again, like a real garage door. (While the door moves, its own
-  movement may be in the picture, so then only faces count.) A stalled camera counts as blocked.
+- Automatic closing (timer, car parked) never starts while the doorway is blocked (movement or a face in the
+  camera view), and an automatic close that sees a face appear opens again, like a real garage door. (While
+  the door moves, its own movement may be in the picture, so then only faces count.) A stalled camera counts
+  as blocked. A close pressed on the dashboard is the operator's decision and is not held back by the camera
+  (the camera watches the approach, not the swing of the flap); DOOR_REMOTE_CAMERA_CHECK=1 applies the camera
+  check to it too. Stop is always available.
+- Opening is never held back by the camera: a stranger in view does not stop the owner opening remotely.
 - Closed is only reported when the hall sensor confirms it. If the servo reached the closed angle but the
   hall sensor does not confirm within the movement timeout -> Fault. Fault needs a local check: motion
   commands are refused until the gateway restarts (it re-homes to closed at start).
@@ -45,8 +49,10 @@ class DoorConfig:
     travel_s: float = 2.0  # time for a full open or close sweep (slow = safe)
     auto_close_s: float = 15.0  # 0 = never close by itself
     release_when_open: bool = False  # also switch the signal off while open (only if the flap stays up by itself)
-    hold_until_car: str = "remote"  # remote | always | off: which opens wait for a car before auto-closing
+    hold_until_car: str = "remote"  # remote | always | off: which opens close early once a car parks or leaves
     close_after_car_s: float = 5.0  # once the car has parked (or left), close after this long
+    remote_hold_s: float = 300.0  # an open from the dashboard stays open this long (or until Close / a car)
+    remote_camera_check: bool = False  # True: dashboard Close is also refused/reversed when someone is in view
     min_pulse_us: int = 500  # servo pulse at 0 degrees
     max_pulse_us: int = 2500  # servo pulse at 180 degrees
 
@@ -68,6 +74,8 @@ class DoorConfig:
             release_when_open=env.get("DOOR_RELEASE_WHEN_OPEN", "0").strip().lower() in ("1", "true", "yes"),
             hold_until_car=env.get("DOOR_HOLD_UNTIL_CAR", "remote").strip().lower(),
             close_after_car_s=float(env.get("DOOR_CLOSE_AFTER_CAR_S", "5")),
+            remote_hold_s=float(env.get("DOOR_REMOTE_HOLD_S", "300")),
+            remote_camera_check=env.get("DOOR_REMOTE_CAMERA_CHECK", "0").strip().lower() in ("1", "true", "yes"),
             min_pulse_us=int(env.get("DOOR_MIN_PULSE_US", "500")),
             max_pulse_us=int(env.get("DOOR_MAX_PULSE_US", "2500")),
         )
@@ -78,6 +86,8 @@ class DoorConfig:
         for a in (cfg.closed_angle, cfg.open_angle):
             if not 0 <= a <= 180:
                 raise SystemExit("DOOR_*_ANGLE must be between 0 and 180")
+        if cfg.remote_hold_s <= 0:
+            raise SystemExit("DOOR_REMOTE_HOLD_S must be > 0")
         if cfg.travel_s <= 0 or cfg.travel_s * 1000 >= contract.MOVEMENT_TIMEOUT_MS:
             raise SystemExit("DOOR_TRAVEL_S must be > 0 and shorter than the movement timeout")
         return cfg
@@ -102,9 +112,12 @@ class DoorController:
         self._release, self._welcome = release, welcome
         self._closed_at = 0.0
         self.released = False  # servo signal off (door resting closed)
-        # Opened for a car: no auto-close until the bay changes (car parked or left). See parking_changed().
+        # Opened for a car: the bay changing (car parked or left) closes it early. See parking_changed().
         self.waiting_for_car = False
-        self._close_soon_at: Optional[float] = None
+        # When the open door closes by itself (None = it stays open). Published as a countdown for the dashboard.
+        self.close_at: Optional[float] = None
+        self.hold_reason: Optional[str] = None  # why it is open: "remote" | "face" | "car"
+        self._open_reason: Optional[str] = None  # what the current opening is for (applied when it is open)
         self._lock = threading.RLock()
         self.state = UNKNOWN
         self.angle: Optional[float] = None  # last commanded servo angle
@@ -114,6 +127,8 @@ class DoorController:
         self._last_step = 0.0
         self._opened_at = 0.0
         self._homing = False  # start-up close: the flap already hangs closed, we only confirm it
+        self._auto = False  # the current close was started by the gateway (timer / car), not the dashboard
+        self._resume_reason: Optional[str] = None
         self._acks: List[Ack] = []
         self._events: List[Event] = []
 
@@ -139,17 +154,19 @@ class DoorController:
                 return "completed", None
             if self.state in (FAULT, UNKNOWN):
                 return "rejected", "fault_or_unknown_requires_local_inspection"
-            if action == "close" and self._blocked(self.state in (OPENING, CLOSING)):
+            if action == "close" and self.cfg.remote_camera_check and self._blocked(self.state in (OPENING, CLOSING)):
                 return "rejected", "doorway_blocked"
-            target = OPENING if action == "open" else CLOSING
-            if (action == "open" and self.state == OPEN) or (action == "close" and self.state == CLOSED):
+            if action == "open" and self.state == OPEN:
                 self.command_id = command_id
+                self._hold_open("remote")  # pressing Open again restarts the hold time
                 self._acks.append((command_id, "completed", None))  # already there
                 return "accepted", None
+            if action == "close" and self.state == CLOSED:
+                self.command_id = command_id
+                self._acks.append((command_id, "completed", None))
+                return "accepted", None
             self._supersede(command_id)
-            self._begin(target, command_id)
-            if action == "open" and self.cfg.hold_until_car in ("remote", "always"):
-                self._wait_for_car()
+            self._begin(OPENING if action == "open" else CLOSING, command_id, reason="remote")
             return "accepted", None
 
     def face_recognized(self, name: str) -> bool:
@@ -158,13 +175,13 @@ class DoorController:
             if not self.cfg.enabled or self.state in (FAULT, UNKNOWN, OPENING):
                 return False
             if self.state == OPEN:
-                self._opened_at = self._clock()  # keep it open longer
+                # Keep it open at least auto_close_s longer (never shortens a longer remote hold).
+                if self.close_at is not None and self.cfg.auto_close_s > 0:
+                    self.close_at = max(self.close_at, self._clock() + self.cfg.auto_close_s)
                 return False
             self._supersede(None)
-            self._begin(OPENING, None)
+            self._begin(OPENING, None, reason="face")
             self._events.append(("DOOR_OPENING", f"opening for {name}"))
-            if self.cfg.hold_until_car == "always":
-                self._wait_for_car()
             return True
 
     def parking_changed(self, occupied: bool) -> None:
@@ -175,33 +192,47 @@ class DoorController:
             self.waiting_for_car = False
             self._events.append(("DOOR_CAR_DETECTED",
                                  f"car {'parked' if occupied else 'left'}: closing in {self.cfg.close_after_car_s:.0f} s"))
-            if self.state == OPEN and self.cfg.auto_close_s > 0:
-                # Reuse the auto-close timer (and its doorway interlock): fire close_after_car_s from now.
-                self._opened_at = self._clock() - self.cfg.auto_close_s + self.cfg.close_after_car_s
-            elif self.state == OPEN:
-                self._close_soon_at = self._clock() + self.cfg.close_after_car_s
+            if self.state == OPEN:
+                self.close_at, self.hold_reason = self._clock() + self.cfg.close_after_car_s, "car"
 
-    def _wait_for_car(self) -> None:
-        if not self.waiting_for_car:
-            self.waiting_for_car = True
-            self._events.append(("DOOR_WAITING_FOR_CAR", "stays open until a car parks or leaves"))
+    def seconds_to_close(self) -> Optional[float]:
+        """Countdown to the automatic close while the door is open (0 = waiting for the doorway to clear)."""
+        with self._lock:
+            if self.state != OPEN or self.close_at is None:
+                return None
+            return max(0.0, self.close_at - self._clock())
+
+    def _hold_open(self, reason: str) -> None:
+        """The door has just opened (or Open was pressed again): set when it closes by itself."""
+        now = self._clock()
+        self.hold_reason = reason
+        if reason == "remote":
+            self.close_at = now + self.cfg.remote_hold_s
+        else:  # face (or the start-up welcome)
+            self.close_at = now + self.cfg.auto_close_s if self.cfg.auto_close_s > 0 else None
+        wait = self.cfg.hold_until_car == "always" or (self.cfg.hold_until_car == "remote" and reason == "remote")
+        if wait:
+            if reason != "remote":  # waiting for a car: keep it open as long as a remote open would
+                self.close_at = now + self.cfg.remote_hold_s
+            if not self.waiting_for_car:
+                self.waiting_for_car = True
+                self._events.append(("DOOR_WAITING_FOR_CAR",
+                                     f"stays open until a car parks or leaves (at most {self.cfg.remote_hold_s:.0f} s)"))
 
     # ---- the control loop
 
     def tick(self) -> None:
         with self._lock:
             now = self._clock()
-            close_soon = self._close_soon_at is not None and now >= self._close_soon_at
-            if self.state == OPEN and not self.waiting_for_car and (
-                    close_soon or (self.cfg.auto_close_s > 0 and now - self._opened_at >= self.cfg.auto_close_s)):
+            if self.state == OPEN and self.close_at is not None and now >= self.close_at:
                 if self._blocked(False):
-                    self._opened_at = now - self.cfg.auto_close_s + 2.0  # someone is there: check again in 2 s
-                    if self._close_soon_at is not None:
-                        self._close_soon_at = now + 2.0
+                    self.close_at = now + 2.0  # someone is there: check again in 2 s
                 else:
-                    self._close_soon_at = None
-                    self._begin(CLOSING, None)
-                    self._events.append(("DOOR_AUTO_CLOSE", "closing after the open time"))
+                    reason = self.hold_reason
+                    self._begin(CLOSING, None, auto=True)
+                    self._events.append(("DOOR_AUTO_CLOSE", "closing after the car" if reason == "car"
+                                         else "closing after the hold time" if reason == "remote"
+                                         else "closing after the open time"))
             if self.state == CLOSED:
                 # Resting closed: gravity holds the flap, so switch the servo signal off (no jitter, no hum).
                 if not self.released and now - self._closed_at >= 0.5:
@@ -211,7 +242,7 @@ class DoorController:
                 # stays in view while the door closes, not only the first sighting of a visit.
                 name = self._welcome() if now - self._closed_at >= 2.0 else None
                 if name:
-                    self._begin(OPENING, None)
+                    self._begin(OPENING, None, reason="face")
                     self._events.append(("DOOR_OPENING", f"opening for {name}"))
                     return
             if self.state == OPEN and self.cfg.release_when_open and not self.released and now - self._opened_at >= 0.5:
@@ -219,10 +250,13 @@ class DoorController:
                 self.released = True
             if self.state not in (OPENING, CLOSING):
                 return
-            if self.state == CLOSING and not self._homing and self._blocked(True):  # True: ignore the door's own movement
+            # Reverse an automatic close (or, with DOOR_REMOTE_CAMERA_CHECK=1, any close) if a face appears.
+            # True: ignore the door's own movement in the picture.
+            if self.state == CLOSING and not self._homing and (self._auto or self.cfg.remote_camera_check) \
+                    and self._blocked(True):
                 cid = self.command_id
                 self._fail_pending("doorway_blocked")
-                self._begin(OPENING, None)  # reverse, like a garage door that sees an obstacle
+                self._begin(OPENING, None, reason=self._resume_reason or "face")  # reverse, like a garage door
                 self.command_id = cid
                 self._events.append(("DOOR_REVERSED", "doorway blocked while closing: opening again"))
                 return
@@ -233,6 +267,7 @@ class DoorController:
             if self.angle == self._target:
                 if self.state == OPENING:
                     self.state, self._opened_at, self.released = OPEN, now, False
+                    self._hold_open(self._open_reason or "face")
                     self._finish("DOOR_OPEN", "open (servo at open angle)")
                 else:
                     hall = self._hall_closed()
@@ -261,13 +296,20 @@ class DoorController:
 
     # ---- internals
 
-    def _begin(self, state: str, command_id: Optional[str], homing: bool = False) -> None:
+    def _begin(self, state: str, command_id: Optional[str], homing: bool = False, auto: bool = False,
+               reason: Optional[str] = None) -> None:
+        """auto: a close started by the gateway itself (timer, car), which the camera check applies to.
+        reason: what an opening is for ("remote" | "face"), which sets how long it then stays open."""
+        if state == CLOSING:
+            self._resume_reason = self.hold_reason  # if this close reverses, reopen with the same hold
+            self.waiting_for_car = False  # closing (by command or timer) ends any wait
+        else:
+            self._open_reason = reason
+        self.close_at = self.hold_reason = None
         self.state = state
         self.command_id = command_id
         self._homing = homing
-        if state == CLOSING:
-            self.waiting_for_car = False  # closing (by command or timer) ends any wait
-            self._close_soon_at = None
+        self._auto = auto
         self._target = self.cfg.open_angle if state == OPENING else self.cfg.closed_angle
         self._started = self._last_step = self._clock()
         if homing:
@@ -301,6 +343,8 @@ class DoorController:
             self._acks.append((self.command_id, "rejected", "superseded_by_command"))
 
     def _stop(self, why: str) -> None:
+        self.close_at = self.hold_reason = None  # a stopped door never moves again by itself
+        self.waiting_for_car = False
         if self.state in (OPENING, CLOSING):
             self.state = STOPPED
             self._events.append(("DOOR_STOPPED", why))

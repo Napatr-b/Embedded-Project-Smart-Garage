@@ -35,7 +35,7 @@ def main() -> None:
         return
 
     camera = Camera(cfg.camera).start()
-    enroller = Enroller(args.name, lambda type_, message: print(f"[{type_}] {message}", flush=True))
+    enroller = Enroller(args.name, lambda type_, message, info: print(f"[{type_}] {message}", flush=True))
     print(f"Enrolling '{args.name}'. Stand about 0.5-1 m from the camera, light in front of you. Ctrl+C to stop.")
     seq, result = 0, None
     try:

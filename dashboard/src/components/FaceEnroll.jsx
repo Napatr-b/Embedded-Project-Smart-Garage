@@ -1,19 +1,28 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import EnrollGuide from './EnrollGuide.jsx';
+import { createVoice } from '../services/voice.js';
 
 const NAME = /^[a-z0-9_-]{1,32}$/;
 
 // Register a new face from the dashboard. The gateway guides the person in front of the camera through
 // three poses (straight, one side, the other side) with a countdown before each, and reports each step
 // here. Face data stays on the gateway (gateway-pi/faces/); only names come back.
+// While it runs, EnrollGuide covers the screen and speaks each step (the person looks at the camera).
 export default function FaceEnroll({ ready, enrolled, face, onCommand }) {
   const [name, setName] = useState('');
+  const [closed, setClosed] = useState(null); // commandId of a finished enrollment whose guide was closed
+  const voice = useRef(null);
+  voice.current = voice.current || createVoice();
+  const guide = face?.action === 'enroll' && face.commandId && closed !== face.commandId;
   const busy = face?.action === 'enroll' && ['sent', 'received', 'accepted'].includes(face.status);
   const taken = enrolled?.includes(name);
   const valid = NAME.test(name) && !taken;
 
   const start = (e) => {
     e.preventDefault();
-    if (valid && ready && !busy) onCommand('enroll', name);
+    if (!(valid && ready && !busy)) return;
+    voice.current.unlock(); // sound is only allowed after a click
+    onCommand('enroll', name);
   };
   const remove = (who) => {
     if (window.confirm(`ลบใบหน้าของ ${who} ออกจากระบบ? ประตูจะไม่เปิดให้คนนี้อีก`))
@@ -22,6 +31,14 @@ export default function FaceEnroll({ ready, enrolled, face, onCommand }) {
 
   return (
     <article className="card enroll-card">
+      {guide && (
+        <EnrollGuide
+          face={face}
+          voice={voice.current}
+          onCancel={() => onCommand('cancel_enroll', face.name)}
+          onClose={() => setClosed(face.commandId)}
+        />
+      )}
       <div className="card-heading">
         <div>
           <span className="eyebrow">ลงทะเบียนใบหน้า</span>
@@ -67,8 +84,13 @@ export default function FaceEnroll({ ready, enrolled, face, onCommand }) {
         {enrolled && !enrolled.length && <li className="empty">ยังไม่มีผู้ใช้</li>}
         {!enrolled && <li className="empty">รอข้อมูลจาก Gateway</li>}
       </ul>
+      <ol className="enroll-how">
+        <li>วางจอนี้ไว้ข้างกล้องและเปิดเสียง</li>
+        <li>กดเริ่ม แล้วทำตามเสียง: มองตรง → หันซ้าย → หันขวา</li>
+        <li>ได้ยินเสียง "ติ๊ก" แปลว่าถ่ายรูปแล้ว ใช้เวลาประมาณ 20 วินาที</li>
+      </ol>
       <small className="enroll-privacy">
-        ให้คนที่ลงทะเบียนยืนหน้ากล้องและทำตามขั้นตอน ข้อมูลใบหน้าเก็บไว้บน Gateway เท่านั้น ควรขอความยินยอมก่อนลงทะเบียน
+        ข้อมูลใบหน้าเก็บไว้บน Gateway เท่านั้น ควรขอความยินยอมก่อนลงทะเบียน
       </small>
     </article>
   );

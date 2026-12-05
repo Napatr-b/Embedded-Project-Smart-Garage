@@ -17,7 +17,7 @@ class Run:
     def __init__(self, **cfg):
         self.t = 0.0
         self.said = []
-        self.e = Enroller("patr", lambda k, m: self.said.append((k, m)), EnrollConfig(**cfg))
+        self.e = Enroller("patr", lambda k, m, info: self.said.append((k, m, info)), EnrollConfig(**cfg))
 
     def frames(self, seconds, faces_fn, fps=20):
         result = None
@@ -36,11 +36,11 @@ def test_guided_steps_with_countdown_and_poses():
     assert len(r.e.samples) == STEPS[0].samples  # straight done, now the first side
     r.frames(5, lambda: [face(0.0)])
     assert len(r.e.samples) == STEPS[0].samples  # still looking straight: side step waits
-    assert any("turn your head a bit more" in m for _, m in r.said)
+    assert any("turn your head a bit more" in m for _, m, _ in r.said)
     r.frames(5, lambda: [face(0.3)])
     n = len(r.e.samples)
     r.frames(5, lambda: [face(0.3)])  # same side again does not count for the second side
-    assert len(r.e.samples) == n and any("other side" in m for _, m in r.said)
+    assert len(r.e.samples) == n and any("other side" in m for _, m, _ in r.said)
     assert r.frames(5, lambda: [face(-0.3)]) == "done"
     assert r.e.matrix().shape == (sum(s.samples for s in STEPS), 128)
     assert r.said[-1][0] == "ENROLL_CAPTURED"
@@ -63,7 +63,7 @@ def test_bad_frames_are_skipped_with_a_hint(faces, hint):
     r = Run(pause_s=0.0, hint_every_s=0.0)
     r.frames(1.0, lambda: faces)
     assert r.e.samples == []
-    assert any(hint in m for _, m in r.said)
+    assert any(hint in m for _, m, _ in r.said)
 
 
 def test_gives_up_when_nothing_usable_arrives():
@@ -127,7 +127,7 @@ def test_vision_enrollment_pauses_recognition_and_saves(tmp_path):
     v.recognizer, v.cfg, v._enroller = rec, vision.VisionConfig(), None
     events, results = [], []
     assert v.start_enrollment("bad name", None, None) == "invalid_name"
-    assert v.start_enrollment("friend_1", lambda k, m: events.append(k), lambda ok, m: results.append((ok, m))) is None
+    assert v.start_enrollment("friend_1", lambda k, m, info: events.append(k), lambda ok, m: results.append((ok, m))) is None
     assert v.start_enrollment("other", None, None) == "enrollment_already_running"
     v._enroller.cfg = EnrollConfig(pause_s=0.1, min_gap_s=0.0)
     t = 0.0
@@ -137,3 +137,25 @@ def test_vision_enrollment_pauses_recognition_and_saves(tmp_path):
     assert results and results[0][0] is True and "friend_1 enrolled" in results[0][1]
     assert v.enrolled() == ["friend_1"] and (tmp_path / "friend_1.npy").exists()
     assert "ENROLL_STEP" in events and "ENROLL_PROGRESS" in events
+
+
+def test_waits_for_someone_before_counting_down():
+    r = Run(pause_s=1.0, hint_every_s=0.0)
+    r.frames(3, lambda: [])
+    assert r.e.state == "ready" and r.said[0][2]["step"] == "ready"
+    assert any(info.get("hint") == "no_face" for _, _, info in r.said)
+    r.frames(0.5, lambda: [face(width=60)])
+    assert r.e.state == "ready" and r.said[-1][2]["hint"] == "too_far"
+    r.frames(0.2, lambda: [face(0.0)])
+    assert r.e.state == "countdown"
+    step = [info for k, _, info in r.said if k == "ENROLL_STEP"][-1]
+    assert step["step"] == "straight" and step["index"] == 1 and step["countdownS"] == 1.0
+
+
+def test_messages_carry_step_and_counts_for_the_dashboard():
+    r = Run(pause_s=0.0, min_gap_s=0.0)
+    r.frames(1, lambda: [face(0.0)])
+    progress = [info for k, _, info in r.said if k == "ENROLL_PROGRESS"]
+    assert progress[0] == {"step": "straight", "count": 1, "total": 13, "stepCount": 1, "stepTotal": 5}
+    steps = [info["step"] for k, _, info in r.said if k == "ENROLL_STEP"]
+    assert steps[:3] == ["ready", "straight", "left"]

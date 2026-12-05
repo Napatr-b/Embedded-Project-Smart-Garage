@@ -170,6 +170,20 @@
                 "pattern": "^[a-z0-9_-]{1,32}$"
               },
               "description": "Names of the enrolled faces on the gateway (no face data)."
+            },
+            "autoCloseInS": {
+              "type": ["number", "null"],
+              "minimum": 0,
+              "maximum": 86400,
+              "description": "Seconds until the open door closes by itself; null = not counting (closed, moving, or held open). 0 = waiting for the doorway to clear."
+            },
+            "holdReason": {
+              "enum": ["remote", "face", "car", null],
+              "description": "Why the door is open: remote = held from the dashboard (DOOR_REMOTE_HOLD_S), face = enrolled person, car = a car just parked or left."
+            },
+            "waitingForCar": {
+              "type": ["boolean", "null"],
+              "description": "Open and waiting for the bay sensor: closes early once a car parks or leaves."
             }
           }
         }
@@ -328,6 +342,22 @@
             "eventId": {
               "type": "string",
               "description": "Same eventId again = update of an earlier event (e.g. the photo link added after upload)."
+            },
+            "replacesEventId": {
+              "type": "string",
+              "description": "This event replaces an earlier one: a visitor first reported as FACE_UNKNOWN and recognised a moment later in the same visit."
+            },
+            "enroll": {
+              "type": "object",
+              "description": "Structured enrollment step for the dashboard's spoken guide (ENROLL_* events only).",
+              "properties": {
+                "step": {"enum": ["ready", "straight", "left", "right", "done", "failed"]},
+                "hint": {"enum": ["no_face", "many_faces", "too_far", "low_light", "unclear", "blurry", "look_straight", "turn_more", "other_side"]},
+                "index": {"type": "integer"}, "of": {"type": "integer"},
+                "count": {"type": "integer"}, "total": {"type": "integer"},
+                "stepCount": {"type": "integer"}, "stepTotal": {"type": "integer"},
+                "countdownS": {"type": "number"}
+              }
             }
           }
         }

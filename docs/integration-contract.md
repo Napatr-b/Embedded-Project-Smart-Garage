@@ -181,3 +181,18 @@ The command topic also carries face enrollment from the dashboard. Same envelope
 | `cancel_enroll` | – | ack `completed` |
 
 Telemetry carries `enrolled`: the list of enrolled names (never face data). Events may carry `eventId`; a later event with the same `eventId` updates the earlier one (the face event is sent at once, then again with `imageUrl` after the upload).
+
+Enrollment events also carry `enroll`: `{step, hint?, index, of, count, total, stepCount, stepTotal, countdownS}` with fixed codes (`step`: ready, straight, left, right, done, failed; `hint`: no_face, many_faces, too_far, low_light, unclear, blurry, look_straight, turn_more, other_side). The dashboard turns these into spoken prompts, beeps and a full-screen guide, so the person can follow it while looking at the camera. Only fixed phrases are spoken, never text from the network. Steps and hints stay out of the shared activity log; `ENROLL_DONE` / `ENROLL_FAILED` are logged.
+
+## Door hold and remote commands (Pi gateway)
+
+- Dashboard **Open** holds the door open for `DOOR_REMOTE_HOLD_S` (default 300 s), until **Close**, or until a car parks or leaves (`DOOR_HOLD_UNTIL_CAR`, then it closes after `DOOR_CLOSE_AFTER_CAR_S`). Pressing Open again while open restarts the hold.
+- A face opening uses `DOOR_AUTO_CLOSE_S`; a recognised face never shortens a longer hold.
+- Telemetry: `autoCloseInS` (countdown, null when not counting, 0 = waiting for the doorway to clear), `holdReason` (`remote` | `face` | `car`), `waitingForCar`.
+- The camera check (`DOOR_INTERLOCK`) applies to closes the gateway starts by itself (timer, car). Dashboard Open is never held back by the camera; dashboard Close is the operator's decision unless `DOOR_REMOTE_CAMERA_CHECK=1`. Movement timeout, hall confirmation, Fault and Stop apply to every command.
+- Stop while open cancels the automatic close: the door stays open until the next command.
+- Without a hall sensor, telemetry `door: Closed` with `doorClosed: null` is shown as "closed (servo angle only)", and a Close command completes on it.
+
+## Face events: unknown, then recognised
+
+An UNKNOWN decision needs 5 unmatched face frames over at least `VISION_UNKNOWN_AFTER_S` (default 2 s). If the same visit is recognised afterwards, the gateway opens the door and sends `FACE_MATCHED` with `replacesEventId` = the earlier `FACE_UNKNOWN` event; the dashboard replaces that entry. Both snapshots stay in Supabase as the record of what was decided when.

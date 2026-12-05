@@ -1170,3 +1170,35 @@ main {
 .enroll-list li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 99px; background: #eeecfa; font-size: 13px; }
 .enroll-list li.empty { background: none; color: #9c98b0; }
 .enroll-privacy { color: #8a879c; font-size: 11px; }
+
+/* Door toggle + hold countdown */
+.controls.toggle { grid-template-columns: 1fr .45fr; }
+.controls button.big { min-height: 58px; font-size: 15px; font-weight: 700; display: grid; place-content: center; gap: 2px; }
+.controls button.big small { font-size: 11px; font-weight: 500; opacity: .8; }
+.hold-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: -8px 0 14px; padding: 12px 14px; border-radius: 14px; background: #e7f6ef; color: #1f6a52; }
+.hold-panel strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.hold-panel span { font-size: 12px; flex: 1 1 160px; }
+.hold-panel .text-button { margin-left: auto; color: #1f6a52; font-weight: 700; }
+.enroll-how { margin: 0; padding-left: 20px; color: #5f5c72; font-size: 13px; line-height: 1.7; }
+
+/* Enrollment guide: full screen, readable from a metre away, spoken out loud */
+.enroll-guide { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 18px; padding: 24px 20px 32px; background: #17192c; color: #fff; text-align: center; }
+.enroll-guide.ok { background: #14432f; }
+.enroll-guide.bad { background: #4a1d1a; }
+.guide-top { width: 100%; max-width: 900px; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 15px; color: #c9c8e0; }
+.guide-sound { border: 1px solid #ffffff40; background: transparent; color: #fff; border-radius: 99px; padding: 8px 14px; font: inherit; cursor: pointer; }
+.guide-main { display: grid; justify-items: center; gap: 14px; }
+.guide-icon { width: min(46vw, 260px); height: min(46vw, 260px); display: grid; place-items: center; border-radius: 50%; border: 10px solid #ffffff26; font-size: min(28vw, 170px); line-height: 1; font-weight: 800; }
+.guide-icon.step-left, .guide-icon.step-right { border-color: #7c86ff; color: #c7cbff; }
+.guide-icon.step-straight { border-color: #5fd3a8; color: #b8f0da; }
+.guide-count { font-size: min(30vw, 180px); color: #ffd36b; }
+.guide-title { margin: 0; font-size: clamp(30px, 7vw, 64px); line-height: 1.2; color: #fff; }
+.guide-sub { margin: 0; font-size: clamp(18px, 3.5vw, 28px); color: #d9d8ee; }
+.guide-hint { margin: 0; padding: 10px 22px; border-radius: 99px; background: #ffd36b; color: #3a2a00; font-size: clamp(20px, 4vw, 32px); font-weight: 700; }
+.guide-dots { display: flex; gap: 14px; }
+.guide-dots i { width: 26px; height: 26px; border-radius: 50%; background: #ffffff26; }
+.guide-dots i.on { background: #5fd3a8; }
+.guide-bar { width: min(90vw, 700px); height: 14px; border-radius: 99px; background: #ffffff1f; overflow: hidden; }
+.guide-bar span { display: block; height: 100%; background: linear-gradient(90deg, #5fd3a8, #7c86ff); transition: width .3s; }
+.guide-tip { margin: 0; color: #a9a8c4; font-size: 14px; min-height: 1em; }
+.guide-actions button { min-width: 180px; min-height: 52px; border: 0; border-radius: 12px; font: inherit; font-size: 17px; cursor: pointer; }

@@ -13,7 +13,7 @@ import {
 } from './services/protocol.js';
 // Plain-language reasons for the gateway's rejection codes (gateway-pi/door.py, mqtt_link.py).
 const REJECT_REASONS = {
-  doorway_blocked: 'มีคนหรือการเคลื่อนไหวหน้าประตู จึงยังไม่ปิด (กฎความปลอดภัย)',
+  doorway_blocked: 'มีคนอยู่หน้าประตู จึงยังไม่ปิด (DOOR_REMOTE_CAMERA_CHECK เปิดอยู่)',
   actuator_disabled_no_wiring_or_feedback: 'Gateway ยังไม่ได้เปิดใช้ servo (DOOR_SERVO_DRIVER=none)',
   fault_or_unknown_requires_local_inspection: 'ประตูอยู่ในสถานะขัดข้อง ตรวจที่ตัวเครื่องแล้วรีสตาร์ท Gateway',
   superseded_by_command: 'ถูกแทนด้วยคำสั่งใหม่',
@@ -31,6 +31,11 @@ const REJECT_REASONS = {
   not_enrolled: 'ไม่มีชื่อนี้ในระบบ',
   enroll_failed: 'ลงทะเบียนไม่สำเร็จ',
 };
+// Thai names for the actions in "waiting for ..." messages.
+export const ACTION_LABELS = { open: 'เปิดประตู', close: 'ปิดประตู', stop: 'หยุด' };
+// Enrollment chatter (steps, hints, photo counts) belongs to the guide on the page that started it, not
+// to everyone's activity log. The result (ENROLL_DONE / ENROLL_FAILED) is still logged.
+const ENROLL_CHATTER = ['ENROLL_STEP', 'ENROLL_HINT', 'ENROLL_PROGRESS', 'ENROLL_CAPTURED'];
 const initial = () => ({
   broker: 'connecting',
   online: false,
@@ -67,6 +72,16 @@ export function useGarage(mode, reset, login = null) {
     // Events with an eventId seen before update that entry instead of adding a new one: the gateway
     // reports a face at once, then sends the same event again with the photo link once it is uploaded.
     const addEvent = (s, p) => {
+      // A visitor first reported as unknown and recognised a moment later: the new event takes the old
+      // one's place, so the page never shows "unknown" for someone the door let in.
+      if (p.replacesEventId && !s.events.some((x) => x.eventId === p.eventId)) {
+        const i = s.events.findIndex((x) => x.eventId === p.replacesEventId);
+        if (i >= 0) {
+          const events = [...s.events];
+          events[i] = { ...p, id: events[i].id };
+          return { ...s, events };
+        }
+      }
       if (p.eventId) {
         const i = s.events.findIndex((x) => x.eventId === p.eventId);
         if (i >= 0) {
@@ -179,7 +194,19 @@ export function useGarage(mode, reset, login = null) {
         if (e.kind === 'event') {
           // Enrollment steps and hints for the request made from this page.
           if (s.face && p.commandId === s.face.commandId && p.type.startsWith('ENROLL_'))
-            return { ...s, face: { ...s.face, message: p.message, step: p.type } };
+            return {
+              ...s,
+              face: {
+                ...s.face,
+                message: p.message,
+                step: p.type,
+                // Latest structured step / hint / counts for the voice guide, stamped with the arrival
+                // time so the guide can run its countdown locally.
+                guide: { ...(s.face.guide || {}), ...(p.enroll || {}), type: p.type, at: Date.now(),
+                  ...(p.type === 'ENROLL_HINT' ? {} : { hint: undefined }) },
+              },
+            };
+          if (ENROLL_CHATTER.includes(p.type)) return s;
           return addEvent(s, p);
         }
         return s;
@@ -251,7 +278,10 @@ export function useGarage(mode, reset, login = null) {
     }
     // Unknown (null) is allowed: without the hall sensor a closed door reads as Unknown. The gateway
     // checks every command against its own safety rules and answers with an ack either way.
-    if (action !== 'stop' && current.current.data.door === 'Fault') return;
+    if (action !== 'stop' && current.current.data.door === 'Fault') {
+      setState((s) => ({ ...s, message: 'ประตูขัดข้อง: ตรวจที่ตัวเครื่อง แล้วรีสตาร์ท Gateway' }));
+      return;
+    }
     try {
       const c = tracker.current.start(action);
       current.current = {
@@ -299,6 +329,7 @@ export function useGarage(mode, reset, login = null) {
           action,
           name,
           status: 'sent',
+          guide: action === 'enroll' ? { type: 'SENT', at: Date.now() } : null,
           message:
             action === 'enroll'
               ? 'ส่งคำขอแล้ว ยืนหน้ากล้อง ห่างประมาณ 0.5–1 เมตร'

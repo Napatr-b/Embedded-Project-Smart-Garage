@@ -5,8 +5,9 @@ Two threads, so a slow recognition pass never blocks the node link or the door:
 - vision thread: detects faces on a small copy, recognises the largest face, and feeds VisitDecider
 
 VisitDecider turns per-frame results into one decision per visit: RECOGNIZED when 3 of the last 5 frames
-with a face match the same enrolled person, UNKNOWN when 5 face frames give no such match. Single frames
-are noisy (docs/test-plan.md: ~80 % of the enrolled member's frames pass the 0.37 threshold), voting is not.
+with a face match the same enrolled person, UNKNOWN when 5 face frames over at least 2 s give no such match
+(and a later match in the same visit corrects it). Single frames are noisy (docs/test-plan.md: ~80 % of
+the enrolled member's frames pass the 0.37 threshold), voting is not.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ class VisionConfig:
     window: int = 5
     need: int = 3
     absent_s: float = 3.0  # no face for this long = the visit is over
+    unknown_after_s: float = 2.0  # a face must be unmatched this long before it is reported as a stranger
     camera: int = 0
 
     @staticmethod
@@ -56,6 +58,7 @@ class VisionConfig:
             motion_threshold=float(env.get("VISION_MOTION_THRESHOLD", "6")),
             # Timing knobs (lower = snappier for bench tests; keep the defaults for the demo)
             absent_s=float(env.get("VISION_ABSENT_S", "3")),
+            unknown_after_s=float(env.get("VISION_UNKNOWN_AFTER_S", "2")),
             blocked_hold_s=float(env.get("VISION_BLOCKED_HOLD_S", "2")),
             window=int(env.get("VISION_WINDOW", "5")),
             need=int(env.get("VISION_NEED", "3")),
@@ -67,32 +70,47 @@ class VisionConfig:
 
 
 class VisitDecider:
-    """One decision per visit from noisy per-frame results. Pure logic (no camera), so it is unit-tested."""
+    """One decision per visit from noisy per-frame results. Pure logic (no camera), so it is unit-tested.
 
-    def __init__(self, window: int = 5, need: int = 3, absent_s: float = 3.0) -> None:
-        self.window, self.need, self.absent_s = window, need, absent_s
+    A person walking up is often not recognised in the first frames (far away, turned, blurred). So:
+    - UNKNOWN needs `window` face frames without a match AND at least `unknown_after_s` since the visit began,
+      giving an enrolled person time to be recognised before anyone is reported as a stranger.
+    - After UNKNOWN the decider keeps watching. If the same visit then reaches `need` matches, it returns
+      RECOGNIZED once more with `late = True`: the gateway opens the door and replaces the UNKNOWN event, so
+      the dashboard never shows "unknown visitor" for someone the door let in.
+    """
+
+    def __init__(self, window: int = 5, need: int = 3, absent_s: float = 3.0, unknown_after_s: float = 0.0) -> None:
+        self.window, self.need, self.absent_s, self.unknown_after_s = window, need, absent_s, unknown_after_s
         self._frames: Deque[Tuple[Optional[str], float]] = deque(maxlen=window)
         self._last_face = -1e9
-        self.decided = False
+        self._visit_start = 0.0
+        self.decided: Optional[str] = None  # None | "UNKNOWN" | "RECOGNIZED" for the current visit
+        self.late = False  # the last decision corrects an UNKNOWN of the same visit
 
     def update(self, now: float, result: FrameResult) -> Optional[Decision]:
         if result is None:
             if now - self._last_face > self.absent_s:
                 self._frames.clear()
-                self.decided = False  # visit over: the next face starts a new one
+                self.decided = None  # visit over: the next face starts a new one
             return None
+        if not self._frames and self.decided is None:
+            self._visit_start = now
         self._last_face = now
-        if self.decided:
+        if self.decided == "RECOGNIZED":
             return None
         self._frames.append(result)
         names = Counter(name for name, _ in self._frames if name is not None)
         if names:
             name, count = names.most_common(1)[0]
             if count >= self.need:
-                self.decided = True
+                self.late = self.decided == "UNKNOWN"
+                self.decided = "RECOGNIZED"
                 return "RECOGNIZED", name, max(s for n, s in self._frames if n == name)
-        if len(self._frames) == self.window:
-            self.decided = True
+        if self.decided is None and len(self._frames) == self.window \
+                and now - self._visit_start >= self.unknown_after_s:
+            self.late = False
+            self.decided = "UNKNOWN"
             return "UNKNOWN", None, max(s for _, s in self._frames)
         return None
 
@@ -278,7 +296,7 @@ class Vision:
         self.cfg = cfg
         self.on_decision = on_decision
         self.recognizer = FaceRecognizer(cfg.threshold)
-        self.decider = VisitDecider(cfg.window, cfg.need, cfg.absent_s)
+        self.decider = VisitDecider(cfg.window, cfg.need, cfg.absent_s, cfg.unknown_after_s)
         self.doorway = DoorwayWatch(cfg.motion_threshold, cfg.blocked_hold_s)
         self.camera = Camera(cfg.camera)
         self.frames = 0

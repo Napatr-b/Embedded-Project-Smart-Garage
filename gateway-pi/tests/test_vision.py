@@ -42,6 +42,19 @@ def test_new_visit_after_the_face_is_gone():
     assert run(d, [("patr", 0.5)] * 3, start=10.1) == [("RECOGNIZED", "patr", 0.5)]
 
 
+def test_unknown_waits_for_the_minimum_time():
+    d = VisitDecider(5, 3, unknown_after_s=2.0)
+    assert run(d, [(None, 0.2)] * 20, step=0.05) == []  # 1 s of unmatched frames: too early to call a stranger
+    assert run(d, [(None, 0.2)] * 30, start=1.0, step=0.05) == [("UNKNOWN", None, 0.2)]
+
+
+def test_recognised_later_in_the_same_visit_corrects_the_unknown():
+    d = VisitDecider(5, 3, absent_s=3.0, unknown_after_s=0.0)
+    assert run(d, [(None, 0.2)] * 5) == [("UNKNOWN", None, 0.2)] and not d.late
+    assert run(d, [("patr", 0.5)] * 6, start=0.5) == [("RECOGNIZED", "patr", 0.5)]  # once
+    assert d.late
+
+
 def test_snapshot_is_small_jpeg():
     frame = np.random.default_rng(1).integers(0, 255, (720, 1280, 3), dtype=np.uint8)
     jpeg = encode_snapshot(frame, [(100, 100, 200, 200)], "UNKNOWN")

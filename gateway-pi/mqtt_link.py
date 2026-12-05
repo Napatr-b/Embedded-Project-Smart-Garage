@@ -289,11 +289,18 @@ class MqttLink:
         self._publish("ack", self._envelope(**fields))
 
     def event(self, type_: str, message: str, image_url: Optional[str] = None,
-              command_id: Optional[str] = None, event_id: Optional[str] = None) -> None:
-        """event_id lets a later event update an earlier one on the dashboard (e.g. add the photo)."""
+              command_id: Optional[str] = None, event_id: Optional[str] = None,
+              replaces_event_id: Optional[str] = None, enroll: Optional[Dict[str, object]] = None) -> None:
+        """event_id lets a later event update an earlier one on the dashboard (e.g. add the photo).
+        replaces_event_id: this event corrects an earlier one (an "unknown visitor" later recognised).
+        enroll: structured enrollment step/hint for the dashboard's guide (voice prompts, big arrows)."""
         fields: Dict[str, object] = {"type": type_, "message": message, "commandId": command_id}
         if event_id:
             fields["eventId"] = event_id
+        if replaces_event_id:
+            fields["replacesEventId"] = replaces_event_id
+        if enroll:
+            fields["enroll"] = enroll
         if image_url and image_url.startswith("https://"):
             fields["imageUrl"] = image_url
         self._publish("event", self._envelope(**fields))

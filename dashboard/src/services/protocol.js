@@ -88,7 +88,13 @@ export function parsePayload(kind, raw, expectedDeviceId) {
     // The hall sensor only confirms "closed". Without it (or explicit position
     // feedback) a reported Closed is not trusted. Open is shown as reported:
     // it means the servo reached its open angle.
-    if (p.door === 'Closed' && !closedConfirmed(p)) p.door = null;
+    // Exception: no hall sensor wired (doorClosed null) -> keep Closed but mark it as "by servo angle only",
+    // so the page can say "closed (not confirmed)" instead of "unknown". doorClosed false still means the
+    // sensor contradicts the gateway: that stays unknown.
+    if (p.door === 'Closed' && !closedConfirmed(p)) {
+      if (p.doorClosed == null) p.closedByAngle = true;
+      else p.door = null;
+    }
     if (p.door !== undefined && p.door !== null && !DOORS.includes(p.door))
       throw new Error('สถานะประตูไม่ถูกต้อง');
     for (const [k, min, max] of [
@@ -100,6 +106,7 @@ export function parsePayload(kind, raw, expectedDeviceId) {
       ['aqi', 1, 5],
       ['tvocPpb', 0, 1e7],
       ['eco2Ppm', 0, 1e7],
+      ['autoCloseInS', 0, 86400],
     ])
       if (!number(p[k], min, max)) throw new Error(`ค่า ${k} ไม่ถูกต้อง`);
     // Enrolled people's names (from the gateway's faces folder), for the enrollment card.
@@ -110,12 +117,16 @@ export function parsePayload(kind, raw, expectedDeviceId) {
         !p.enrolled.every((n) => typeof n === 'string' && /^[a-z0-9_-]{1,32}$/.test(n)))
     )
       throw new Error('ค่า enrolled ไม่ถูกต้อง');
+    // Why the door is open: remote = held from the dashboard, face = enrolled person, car = car just moved.
+    if (p.holdReason != null && !['remote', 'face', 'car'].includes(p.holdReason))
+      throw new Error('ค่า holdReason ไม่ถูกต้อง');
     for (const k of [
       'occupied',
       'ledOn',
       'doorClosed',
       'positionConfirmed',
       'actuatorEnabled',
+      'waitingForCar',
     ])
       if (p[k] != null && typeof p[k] !== 'boolean')
         throw new Error(`ค่า ${k} ต้องเป็น boolean`);
@@ -143,6 +154,10 @@ export function parsePayload(kind, raw, expectedDeviceId) {
         'doorClosed',
         'commandId',
         'enrolled',
+        'autoCloseInS',
+        'holdReason',
+        'waitingForCar',
+        'closedByAngle',
       ].map((k) => [k, p[k] ?? null]),
     );
   }
@@ -162,7 +177,26 @@ export function parsePayload(kind, raw, expectedDeviceId) {
   // Optional visitor photo: only https links are rendered.
   if (kind === 'event' && p.imageUrl != null && !/^https:\/\//.test(p.imageUrl))
     delete p.imageUrl;
+  if (kind === 'event') {
+    // An "unknown visitor" that was recognised a moment later: this event replaces that one.
+    if (p.replacesEventId != null && (typeof p.replacesEventId !== 'string' || p.replacesEventId.length > 128))
+      delete p.replacesEventId;
+    if (p.enroll != null) p.enroll = enrollInfo(p.enroll);
+  }
   return p;
+}
+// Structured enrollment step from the gateway (gateway-pi/enrollment.py): only known keys, short strings
+// and small numbers, so the voice guide never speaks arbitrary text from the network.
+const ENROLL_TEXT = ['step', 'hint'];
+const ENROLL_NUM = ['index', 'of', 'count', 'total', 'stepCount', 'stepTotal', 'countdownS'];
+export function enrollInfo(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+  const out = {};
+  for (const k of ENROLL_TEXT)
+    if (typeof e[k] === 'string' && /^[a-z_]{1,20}$/.test(e[k])) out[k] = e[k];
+  for (const k of ENROLL_NUM)
+    if (typeof e[k] === 'number' && Number.isFinite(e[k]) && e[k] >= 0 && e[k] <= 100) out[k] = e[k];
+  return out;
 }
 // Closed counts as confirmed when the hall sensor sees the magnet
 // (doorClosed) or the gateway sends explicit position feedback.
@@ -219,7 +253,7 @@ export class CommandTracker {
       c &&
       p.commandId === c.commandId &&
       ((c.action === 'open' && p.door === 'Open') ||
-        (c.action === 'close' && p.door === 'Closed' && closedConfirmed(p)) ||
+        (c.action === 'close' && p.door === 'Closed' && (closedConfirmed(p) || p.closedByAngle)) ||
         (c.action === 'stop' && ['Stopped', 'Closed', 'Open'].includes(p.door)))
     )
       this.pending.stateConfirmed = true;
