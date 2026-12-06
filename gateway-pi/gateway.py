@@ -211,10 +211,15 @@ def main() -> None:
     if not args.no_camera:
         # Imported here so the gateway still runs on a machine without OpenCV when --no-camera is used.
         from snapshots import RECOGNIZED, UNKNOWN, SnapshotService, encode_snapshot
+        from discord_alerts import from_env as discord_from_env
         from vision import Vision, VisionConfig
 
         snapshots = SnapshotService(api).start()
         stoppers.append(snapshots.stop)
+        discord_alerts = discord_from_env(env)
+        if discord_alerts:
+            snapshots.on_uploaded(discord_alerts.on_snapshot_uploaded)
+            log.info("Discord alerts: enabled for unknown faces")
 
         # eventId of the last "unknown visitor" event: if the same visit is recognised a moment later
         # (VisitDecider.late), the recognised event replaces it on the dashboard.
