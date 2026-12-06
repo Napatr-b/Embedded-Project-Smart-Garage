@@ -26,6 +26,7 @@ from door import CLOSED, DoorConfig, DoorService
 from mqtt_link import MqttConfig, MqttLink, Telemetry
 from node_link import NodeLinkServer
 from parking import ParkingConfig, ParkingService
+from readings import ReadingsRecorder
 
 log = logging.getLogger("gateway")
 
@@ -130,9 +131,14 @@ def main() -> None:
             "waitingForCar": d.waiting_for_car,
         }
 
+    ldr_dark_is_high = env.get("LDR_DARK_IS_HIGH", "0").strip().lower() in ("1", "true", "yes")
+
     def live_fields() -> dict:
         fields = door_fields()
         fields["enrolled"] = vision.enrolled() if vision else None  # names only, for the dashboard list
+        # The LDR's direction depends on the wiring (node config.h LDR_DARK_IS_HIGH): the dashboard needs it
+        # to turn the raw ADC value into a brightness percentage. Keep the two settings the same.
+        fields["ldrDarkIsHigh"] = ldr_dark_is_high
         return fields
 
     telemetry.live = live_fields
@@ -194,16 +200,38 @@ def main() -> None:
 
     parking = ParkingService(api, pcfg, on_change=on_parking).start()
     stoppers.append(parking.stop)
+    # Environment history for the dashboard's 24 h chart (M5): one averaged row every READINGS_EVERY_S.
+    readings = ReadingsRecorder(api, pcfg.node_id, float(env.get("READINGS_EVERY_S", "120"))).start()
+    stoppers.append(readings.stop)
+
     log.info("parking: node %d, occupied <= %d mm, vacant >= %d mm, %d readings to confirm",
              pcfg.node_id, pcfg.occupied_mm, pcfg.vacant_mm, pcfg.confirm)
+
+    # Bay sensor (HC-SR04): on the sensor node (default) or wired to the Pi itself (ULTRASONIC_SOURCE=pi),
+    # e.g. when the node board cannot supply the sensor's 5 V. Same parking logic either way.
+    pi_ultrasonic = None
+    if env.get("ULTRASONIC_SOURCE", "node").strip().lower() == "pi":
+        from ultrasonic import PiUltrasonic
+
+        def on_pi_distance(mm) -> None:
+            telemetry.update(distanceCm=None if mm is None else mm / 10)
+            parking.on_distance(pcfg.node_id, mm)
+
+        pi_ultrasonic = PiUltrasonic(int(env.get("PI_US_TRIG", "23")), int(env.get("PI_US_ECHO", "24")),
+                                     on_pi_distance, float(env.get("PI_US_PERIOD_S", "1"))).start()
+        stoppers.insert(0, pi_ultrasonic.stop)
 
     def on_message(node_id: int, seq: int, decoded: object, addr) -> None:
         # Runs on the node-rx thread: keep it quick. Uploads happen on the uploader threads.
         if node_id != pcfg.node_id:
             return  # the dashboard shows one garage: only the main node (fake nodes 2/3 are link tests)
+        if isinstance(decoded, gp.Ultrasonic) and pi_ultrasonic:
+            return  # the bay sensor is on the Pi (ULTRASONIC_SOURCE=pi): ignore the node's ultrasonic frames
         telemetry.update(**node_telemetry(decoded))
         if isinstance(decoded, gp.Ultrasonic):
             parking.on_distance(node_id, decoded.distance_mm)
+        elif isinstance(decoded, gp.Readings):
+            readings.add(node_id, decoded.temperature_c, decoded.humidity_pct, decoded.ldr_raw)
 
     beacon_to = None if args.beacon_to == "off" else (args.beacon_to, gp.UDP_NODE_PORT)
     link = NodeLinkServer(on_message=on_message, beacon_to=beacon_to).start()

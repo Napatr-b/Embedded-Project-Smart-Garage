@@ -41,7 +41,7 @@ const char *ultrasonic_diagnose() {
   uint32_t start = micros();
   while (digitalRead(PIN_US_ECHO) == LOW) {
     if (micros() - start > 50000)
-      return "ECHO never went HIGH: check VCC on VIN (5 V), TRIG -> D26, ECHO -> 1k -> D27, GND";
+      return "ECHO never went HIGH: check VCC on 5 V, TRIG/ECHO on the pins in pins.h (ECHO through 1k), GND";
   }
   uint32_t rise = micros();
   while (digitalRead(PIN_US_ECHO) == HIGH) {

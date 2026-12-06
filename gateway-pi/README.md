@@ -42,6 +42,14 @@ On Windows, allow Python through the firewall when asked (private networks), or 
 
 If the node never finds the gateway, the hotspot may block broadcasts. Use `--beacon-to <subnet broadcast>` (e.g. `172.20.10.15` on an iPhone hotspot), or set `GATEWAY_IP` in the node's `secrets.h`.
 
+## Bay sensor on the Pi (optional)
+
+If the sensor node's board cannot give the HC-SR04 a real 5 V (the YD ESP32-S3's "5V" pin gives ~1.8 V unless its IN-OUT pad is soldered), wire the HC-SR04 to the Pi instead and set `ULTRASONIC_SOURCE=pi` in `.env`: VCC → pin 2 (5V), GND → pin 6, TRIG → GPIO23 (pin 16), ECHO → 10k → GPIO24 (pin 18) with 20k (two 10k in series) from GPIO24 to GND. The divider is required: ECHO is 5 V, the Pi's GPIO is 3.3 V. `ultrasonic.py` times both ECHO edges with kernel timestamps (lgpio alerts), so no busy polling and no Python timing jitter. Bench test with the gateway stopped: `python3 gateway-pi/ultrasonic.py`. Set `FEATURE_ULTRASONIC 0` in the node's `config.h` so the node stops sending its own (empty) readings.
+
+## Cloud: environment history
+
+The gateway averages the node's DHT and LDR readings over `READINGS_EVERY_S` (120 s) and sends one row to `POST /api/readings` (same device token as parking), which stores it in the Supabase table `sensor_readings` (rubric M5). Rows wait in the SQLite outbox while offline (E4). The dashboard's chart loads the last 1 / 6 / 24 hours from `GET /api/readings` as 5-minute averages, and live MQTT values fill in the minutes since. Test one row: `python3 gateway-pi/readings.py --test` (expect `HTTP 201`). Set `LDR_DARK_IS_HIGH` in `.env` to the same value as in `sensor-node/include/config.h`, so the dashboard shows light the right way round as a percentage.
+
 ## Cloud: parking events and face snapshots
 
 The Pi never holds the Supabase secret key. It calls the dashboard API on Vercel with a device token, and the API writes to Supabase ([parking-mvp.md](../docs/parking-mvp.md)).

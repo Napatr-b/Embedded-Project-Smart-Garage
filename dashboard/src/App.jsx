@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useGarage } from './useGarage.js';
 import { useParking } from './useParking.js';
+import { useHistory } from './useHistory.js';
+import { lightLabel, lightPercent } from './services/light.js';
 import { canCommand, fresh } from './services/protocol.js';
 import { clearLogin, loadLogin, saveLogin } from './services/brokerLogin.js';
 import { Badge, Metric, thaiTime, value } from './components/Common.jsx';
@@ -34,7 +36,9 @@ export default function App() {
   const signIn = (credentials) => { saveLogin(credentials); setLogin(credentials); };
   const signOut = () => { clearLogin(); setLogin(null); };
   const parking = useParking(!isDemo);
+  const history = useHistory({ demo: isDemo });
   const d = s.data;
+  const light = lightPercent(d.ldrRaw, !!d.ldrDarkIsHigh);
   const door = d.door || 'Unknown';
   const ready = canCommand(s, now);
   const stale = !fresh(s.telemetryAt, now);
@@ -72,8 +76,8 @@ export default function App() {
       </section>
       <section className="support-grid"><article className="card history-card"><div className="card-heading"><div><span className="eyebrow">ประวัติกล้อง</span><h2>ผู้มาเยือนล่าสุด</h2></div><span className="subtle">{faceEvents.length} รายการ</span></div><div className="history-list">{faceEvents.slice(0, 4).map((event) => <a className="history-item" href={event.imageUrl || undefined} target="_blank" rel="noreferrer" key={event.id || event.timestamp}><span className="history-thumb">{event.imageUrl ? <img src={event.imageUrl} alt="ภาพผู้มาเยือน" /> : '—'}</span><span><strong>{['FACE_MATCHED', 'FACE_RECOGNIZED'].includes(event.type) ? event.message : 'ผู้มาเยือนไม่รู้จัก'}</strong><small>{thaiTime(event.timestamp, true)}</small></span><i>›</i></a>)}{!faceEvents.length && <p className="empty">ยังไม่มีประวัติจากกล้อง</p>}</div></article><article className="card health-card"><div className="card-heading"><div><span className="eyebrow">สถานะอุปกรณ์</span><h2>Device health</h2></div><span className={`health-pill ${healthy ? 'healthy' : ''}`}><i />{healthy ? 'Healthy' : 'Check'}</span></div><div className="health-list"><div><span>MQTT Broker</span><strong>{brokerLabels[s.broker] || s.broker}</strong></div><div><span>Gateway</span><strong>{gateway ? 'Online' : 'Offline'}</strong></div><div><span>Supabase / Parking API</span><strong>{parking.failed ? 'ไม่ตอบสนอง' : isDemo ? 'Demo mode' : 'พร้อมใช้งาน'}</strong></div></div></article></section>
       {!isDemo && <section className="enroll-grid"><FaceEnroll ready={ready} enrolled={d.enrolled} face={s.face} onCommand={faceCommand} /></section>}
-      <section className="metrics" aria-label="ค่าเซนเซอร์"><Metric label="อุณหภูมิ" number={value(d.temperature, 1)} unit="°C" note="DHT" icon="°" /><Metric label="ความชื้น" number={value(d.humidity, 1)} unit="%" note="DHT" icon="≈" /><Metric label="แสง" number={value(d.ldrRaw)} unit="raw" note="LDR" icon="☼" /><Metric label="ไฟ" number={d.ledOn == null ? '—' : d.ledOn ? 'เปิด' : 'ปิด'} unit="" note="อัตโนมัติ" icon="✦" /><Metric label="อากาศ" number={value(d.aqi)} unit="AQI" note={`eCO2 ${value(d.eco2Ppm)} ppm`} icon="≋" /></section>
-      <Trend samples={s.samples} />
+      <section className="metrics" aria-label="ค่าเซนเซอร์"><Metric label="อุณหภูมิ" number={value(d.temperature, 1)} unit="°C" note="DHT" icon="°" /><Metric label="ความชื้น" number={value(d.humidity, 1)} unit="%" note="DHT" icon="≈" /><Metric label="ความสว่าง" number={light == null ? '—' : light} unit={light == null ? '' : '%'} note={`${lightLabel(light)}${d.ldrRaw == null ? '' : ` · LDR ${d.ldrRaw}`}`} icon="☼" /><Metric label="ไฟในโรงรถ" number={d.ledOn == null ? '—' : d.ledOn ? 'เปิด' : 'ปิด'} unit="" note="เปิดเองเมื่อมืด" icon="✦" /></section>
+      <Trend history={history} samples={s.samples} darkIsHigh={!!d.ldrDarkIsHigh} now={now} />
       {isDemo && <section className="demo-tools"><div><span className="eyebrow">ทดลองระบบ</span><h2>จำลองสถานการณ์</h2></div><div className="tool-buttons"><button aria-pressed={offline} onClick={() => { simulate('offline'); setOffline(!offline); }}>{offline ? 'เชื่อมต่อ Gateway' : 'Gateway offline'}</button><button aria-pressed={paused} onClick={() => { simulate('stale'); setPaused(!paused); }}>{paused ? 'ส่งข้อมูลต่อ' : 'พักข้อมูล'}</button><button onClick={() => simulate('fault')}>{door === 'Fault' ? 'รีเซ็ต Fault' : 'จำลอง Fault'}</button><button onClick={() => simulate('access')}>จำลองรถเข้า / ออก</button></div></section>}
       <EventLog events={s.events} source={s.source} />
       <footer className="page-footer"><span>Smart Garage · Embedded System 2026</span><span>Face Recognition บน Raspberry Pi Gateway</span></footer>

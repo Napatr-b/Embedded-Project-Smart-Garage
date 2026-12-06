@@ -30,7 +30,7 @@ def load_env(path: Path = DEFAULT_ENV) -> Dict[str, str]:
                 continue
             key, value = line.split("=", 1)
             values[key.strip()] = value.strip().strip('"').strip("'")
-    values.update({k: v for k, v in os.environ.items() if k in values or k.startswith(("API_", "PARKING_", "VISION_", "MQTT_", "DOOR_", "DISCORD_"))})
+    values.update({k: v for k, v in os.environ.items() if k in values or k.startswith(("API_", "PARKING_", "VISION_", "MQTT_", "DOOR_", "DISCORD_", "READINGS_", "LDR_", "ULTRASONIC_", "PI_US_"))})
     return values
 
 

@@ -489,7 +489,7 @@ h1 {
 }
 .metrics {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 16px;
   margin: 20px 0;
 }
@@ -968,7 +968,7 @@ main { width: min(100%, 1280px); max-width: none; padding: 54px 32px 28px; backg
 .parking-content strong { color: #2c4f40; font-size: 14px; }
 .parking-content p { margin: 5px 0 0; color: #557465; font-size: 18px; font-weight: 700; }
 .parking-content small { color: #91a097; font-size: 10px; }
-.metrics { grid-template-columns: repeat(5, 1fr); gap: 12px; margin: 18px 0; }
+.metrics { grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 18px 0; }
 .metric { padding: 17px; border-radius: 15px; }
 .metric-top { color: #80958a; font-size: 11px; }
 .metric-icon { color: #438064; background: #eef7ef; border-radius: 9px; font-size: 16px; padding: 4px 7px; }
@@ -982,7 +982,7 @@ main { width: min(100%, 1280px); max-width: none; padding: 54px 32px 28px; backg
 .tool-buttons button { border-radius: 9px; font-size: 11px; }
 .event-panel { padding: 24px; }
 .page-footer { color: #9aa9a0; padding-top: 24px; }
-@media (max-width: 900px) { main { padding: 38px 22px 24px; } .hero-grid { grid-template-columns: 1fr; } .side-grid { grid-template-columns: 1fr 1fr; grid-template-rows: auto; } .metrics { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 900px) { main { padding: 38px 22px 24px; } .hero-grid { grid-template-columns: 1fr; } .side-grid { grid-template-columns: 1fr 1fr; grid-template-rows: auto; } .metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 600px) { .topbar { height: 66px; padding: 0 16px; } .topbar-right { gap: 10px; } .system-state { font-size: 0; } .system-state i { font-size: initial; } main { padding: 30px 15px 20px; } .page-heading { display: block; } .heading-meta { margin-top: 16px; } .status-row { grid-template-columns: 1fr; } .status-item { padding: 12px 15px; } .side-grid, .metrics { grid-template-columns: 1fr 1fr; } .card { padding: 18px; } .visitor-content { grid-template-columns: 98px 1fr; gap: 12px; } .visitor-photo { width: 98px; height: 112px; } .metrics { gap: 9px; } .metric { padding: 13px 11px; } .metric-value { font-size: 20px; } .metric-top { font-size: 10px; } .controls button { padding: 9px 5px; font-size: 11px; } .page-footer { display: block; } .page-footer span { display: block; } }
 
 /* Final visual direction: warm canvas, cobalt actions, coral alerts. */
@@ -1202,3 +1202,12 @@ main {
 .guide-bar span { display: block; height: 100%; background: linear-gradient(90deg, #5fd3a8, #7c86ff); transition: width .3s; }
 .guide-tip { margin: 0; color: #a9a8c4; font-size: 14px; min-height: 1em; }
 .guide-actions button { min-width: 180px; min-height: 52px; border: 0; border-radius: 12px; font: inherit; font-size: 17px; cursor: pointer; }
+
+/* Environment chart: light line + range buttons */
+.light { background: #d89b2b; }
+.light-line { fill: none; stroke: #d89b2b; stroke-width: 2; stroke-dasharray: 2 4; stroke-linecap: round; }
+.range-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: #f0f4f1; }
+.range-tabs button { border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; font: inherit; font-size: 12px; color: #5c7564; cursor: pointer; }
+.range-tabs button.on { background: #fff; color: #1f3b2b; font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.legend { flex-wrap: wrap; row-gap: 6px; }
+.range-tabs button { white-space: nowrap; }

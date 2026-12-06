@@ -151,7 +151,7 @@ export function useGarage(mode, reset, login = null) {
             samples:
               !s.samples.length ||
               t - Date.parse(s.samples.at(-1).timestamp) >= 3000
-                ? [...s.samples, p].slice(-40)
+                ? [...s.samples, p].slice(-1200) // ~1 h of live points for the chart
                 : s.samples,
             pending: tracker.current.pending
               ? { ...tracker.current.pending }
@@ -242,7 +242,7 @@ export function useGarage(mode, reset, login = null) {
           events: [...s.events, ...h.events]
             .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
             .slice(0, 100),
-          samples: [...h.samples, ...s.samples].slice(-40),
+          samples: [...h.samples, ...s.samples].slice(-1200),
         })),
       )
       .catch(() => update((s) => ({ ...s, message: 'โหลดประวัติไม่สำเร็จ' })));

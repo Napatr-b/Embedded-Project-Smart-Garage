@@ -127,6 +127,7 @@ export function parsePayload(kind, raw, expectedDeviceId) {
       'positionConfirmed',
       'actuatorEnabled',
       'waitingForCar',
+      'ldrDarkIsHigh',
     ])
       if (p[k] != null && typeof p[k] !== 'boolean')
         throw new Error(`ค่า ${k} ต้องเป็น boolean`);
@@ -158,6 +159,7 @@ export function parsePayload(kind, raw, expectedDeviceId) {
         'holdReason',
         'waitingForCar',
         'closedByAngle',
+        'ldrDarkIsHigh',
       ].map((k) => [k, p[k] ?? null]),
     );
   }
