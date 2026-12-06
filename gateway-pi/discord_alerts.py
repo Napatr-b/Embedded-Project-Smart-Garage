@@ -1,64 +1,210 @@
-"""Discord webhook alerts for security-relevant face events."""
+"""Rich Discord webhook alerts for security-relevant face events."""
 
 from __future__ import annotations
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.request
-from typing import Dict, Optional
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Dict, FrozenSet, Optional
 
 log = logging.getLogger("discord_alerts")
 
+UNKNOWN_EVENT = "FACE_UNKNOWN"
+DEFAULT_USERNAME = "Smart Garage"
+DEFAULT_TITLE = "⚠️ พบใบหน้าที่ไม่รู้จัก"
+DEFAULT_DESCRIPTION = "กล้องตรวจพบผู้เยี่ยมชมที่ยังไม่ได้ลงทะเบียน"
+RED = 15_158_332
 
-class DiscordAlerts:
-    """Best-effort Discord notifications; an alert failure must not stop the gateway."""
 
-    def __init__(self, webhook_url: str = "", timeout_s: float = 10.0) -> None:
-        self.webhook_url = webhook_url.strip()
-        self.timeout_s = timeout_s
-        self._sent: set[str] = set()
+@dataclass(frozen=True)
+class DiscordConfig:
+    webhook_url: str
+    dashboard_url: str = ""
+    username: str = DEFAULT_USERNAME
+    timeout_s: float = 10.0
+    cooldown_s: float = 30.0
+    bot_token: str = ""
+    allowed_user_ids: FrozenSet[str] = frozenset()
 
     @property
     def enabled(self) -> bool:
         return bool(self.webhook_url)
 
-    def on_snapshot_uploaded(self, meta: Dict[str, object], image_url: str) -> None:
-        """Send an alert after the private snapshot has been uploaded successfully."""
-        if not self.enabled or meta.get("event_type") != "FACE_UNKNOWN":
-            return
-        event_id = str(meta.get("event_id", ""))
-        if event_id and event_id in self._sent:
-            return
+    @property
+    def bot_enabled(self) -> bool:
+        """Whether a future Discord interaction worker has credentials configured."""
+        return bool(self.bot_token)
 
-        payload = {
-            "username": "Smart Garage",
-            "embeds": [{
-                "title": "⚠️ พบใบหน้าที่ไม่รู้จัก",
-                "description": "กล้องตรวจพบผู้เยี่ยมชมที่ยังไม่ได้ลงทะเบียน",
-                "color": 15158332,
-                "timestamp": str(meta.get("occurred_at", "")),
-                "image": {"url": image_url},
-                "footer": {"text": f"Gateway: {meta.get('gateway_id', 'unknown')}"},
+    def user_allowed(self, user_id: str) -> bool:
+        """Return whether a Discord user may request a door action."""
+        return bool(user_id and user_id in self.allowed_user_ids)
+
+
+def _text(value: object, fallback: str = "—") -> str:
+    """Convert metadata to safe display text without exposing Python None."""
+    if value is None:
+        return fallback
+    result = str(value).strip()
+    return result or fallback
+
+
+def _score_text(value: object) -> str:
+    try:
+        return f"{float(value):.3f}"
+    except (TypeError, ValueError):
+        return "ไม่ทราบ"
+
+
+def _readable_time(value: object) -> str:
+    """Format the event time as UTC while retaining invalid input for diagnostics."""
+    raw = _text(value, "เวลาจาก Gateway ไม่พร้อมใช้งาน")
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    except ValueError:
+        return raw
+
+
+def _field(name: str, value: object, inline: bool = True) -> Dict[str, object]:
+    return {"name": name, "value": _text(value), "inline": inline}
+
+
+def _safe_url(value: object) -> str:
+    """Only allow web links in Discord's optional dashboard button."""
+    url = _text(value, "")
+    return url if url.startswith(("https://", "http://")) else ""
+
+
+def build_embed(meta: Dict[str, object], image_url: str, config: DiscordConfig) -> Dict[str, object]:
+    """Build the visual embed separately so it can be tested without Discord."""
+    event_id = _text(meta.get("event_id"), "ไม่มี event id")
+    gateway_id = _text(meta.get("gateway_id"), "unknown")
+    occurred_at = _text(meta.get("occurred_at"), "")
+    embed: Dict[str, object] = {
+        "title": DEFAULT_TITLE,
+        "description": DEFAULT_DESCRIPTION,
+        "color": RED,
+        "timestamp": occurred_at,
+        "fields": [
+            _field("📊 คะแนนการตรวจจับ", _score_text(meta.get("face_score"))),
+            _field("🕒 เวลาตรวจพบ", _readable_time(occurred_at)),
+            _field("🚪 สถานะประตู", "คงสถานะปิดเพื่อความปลอดภัย"),
+            _field("🆔 Event ID", event_id, inline=False),
+        ],
+        "image": {"url": image_url},
+        "thumbnail": {"url": image_url},
+        "footer": {"text": f"Smart Garage • Gateway: {gateway_id}"},
+    }
+    dashboard_url = _safe_url(config.dashboard_url)
+    if dashboard_url:
+        embed["url"] = dashboard_url
+    return embed
+
+
+def build_payload(meta: Dict[str, object], image_url: str, config: DiscordConfig) -> Dict[str, object]:
+    """Build the complete webhook body, including an optional dashboard button."""
+    payload: Dict[str, object] = {
+        "username": config.username or DEFAULT_USERNAME,
+        "allowed_mentions": {"parse": []},
+        "embeds": [build_embed(meta, image_url, config)],
+    }
+    dashboard_url = _safe_url(config.dashboard_url)
+    if dashboard_url:
+        payload["components"] = [{
+            "type": 1,
+            "components": [{
+                "type": 2,
+                "style": 5,
+                "label": "เปิด Dashboard",
+                "url": dashboard_url,
             }],
-        }
+        }]
+    return payload
+
+
+class DiscordAlerts:
+    """Best-effort Discord notifications; failures never stop the gateway."""
+
+    def __init__(self, webhook_url: str = "", timeout_s: float = 10.0,
+                 dashboard_url: str = "", cooldown_s: float = 30.0,
+                 username: str = DEFAULT_USERNAME, bot_token: str = "",
+                 allowed_user_ids: FrozenSet[str] = frozenset()) -> None:
+        self.config = DiscordConfig(webhook_url.strip(), dashboard_url.strip(), username,
+                                    max(1.0, timeout_s), max(0.0, cooldown_s),
+                                    bot_token.strip(), allowed_user_ids)
+        self._sent: set[str] = set()
+        self._last_sent_at = -1e9
+
+    @property
+    def enabled(self) -> bool:
+        return self.config.enabled
+
+    def _should_send(self, meta: Dict[str, object]) -> bool:
+        if not self.enabled or meta.get("event_type") != UNKNOWN_EVENT:
+            return False
+        event_id = _text(meta.get("event_id"), "")
+        if event_id and event_id in self._sent:
+            log.debug("Skipping duplicate Discord event %s", event_id)
+            return False
+        if time.monotonic() - self._last_sent_at < self.config.cooldown_s:
+            log.warning("Skipping Discord alert during %.1fs cooldown", self.config.cooldown_s)
+            return False
+        return True
+
+    def on_snapshot_uploaded(self, meta: Dict[str, object], image_url: str) -> None:
+        """Send one rich alert after an unknown-face snapshot is uploaded."""
+        if not self._should_send(meta):
+            return
+        payload = build_payload(meta, image_url, self.config)
         request = urllib.request.Request(
-            self.webhook_url,
+            self.config.webhook_url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             method="POST",
             headers={"Content-Type": "application/json", "User-Agent": "smart-garage/1.0"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+            with urllib.request.urlopen(request, timeout=self.config.timeout_s) as response:
                 if response.status not in (200, 204):
                     raise RuntimeError(f"HTTP {response.status}")
+            event_id = _text(meta.get("event_id"), "")
             if event_id:
                 self._sent.add(event_id)
+            self._last_sent_at = time.monotonic()
             log.info("Discord alert sent for unknown face %s", event_id or "without event id")
         except (urllib.error.URLError, TimeoutError, OSError, RuntimeError) as exc:
             log.warning("Discord alert failed: %s", exc)
 
 
+def _float_env(env: Dict[str, str], key: str, default: float) -> float:
+    try:
+        return float(env.get(key, default))
+    except (TypeError, ValueError):
+        log.warning("Invalid %s; using %.1f", key, default)
+        return default
+
+
 def from_env(env: Dict[str, str]) -> Optional[DiscordAlerts]:
+    """Create an alert sender from gateway environment values, or disable it."""
     webhook = env.get("DISCORD_WEBHOOK_URL", "").strip()
-    return DiscordAlerts(webhook) if webhook else None
+    if not webhook:
+        return None
+    allowed_user_ids = frozenset(
+        item.strip()
+        for item in env.get("DISCORD_ALLOWED_USER_IDS", "").split(",")
+        if item.strip()
+    )
+    return DiscordAlerts(
+        webhook_url=webhook,
+        dashboard_url=env.get("DISCORD_DASHBOARD_URL", ""),
+        username=env.get("DISCORD_USERNAME", DEFAULT_USERNAME),
+        timeout_s=_float_env(env, "DISCORD_TIMEOUT_S", 10.0),
+        cooldown_s=_float_env(env, "DISCORD_COOLDOWN_S", 30.0),
+        bot_token=env.get("DISCORD_BOT_TOKEN", ""),
+        allowed_user_ids=allowed_user_ids,
+    )
