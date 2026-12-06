@@ -17,6 +17,8 @@ UNKNOWN_EVENT = "FACE_UNKNOWN"
 DEFAULT_USERNAME = "Smart Garage"
 DEFAULT_TITLE = "⚠️ พบใบหน้าที่ไม่รู้จัก"
 DEFAULT_DESCRIPTION = "กล้องตรวจพบผู้เยี่ยมชมที่ยังไม่ได้ลงทะเบียน"
+DENIED_TITLE = "⛔ ไม่มีสิทธิ์ใช้งาน"
+DENIED_MESSAGE = "Discord ID ของคุณไม่ได้รับอนุญาตให้ควบคุมประตูนี้"
 RED = 15_158_332
 
 
@@ -42,6 +44,28 @@ class DiscordConfig:
     def user_allowed(self, user_id: str) -> bool:
         """Return whether a Discord user may request a door action."""
         return bool(user_id and user_id in self.allowed_user_ids)
+
+    def authorization_response(self, user_id: str, action: str) -> Dict[str, object]:
+        """Build an ephemeral interaction response for an authorized or denied user.
+
+        The Discord Bot worker should return this object as the interaction response.
+        Keeping the decision here makes the permission policy testable without a live
+        Discord connection and prevents the door command from being sent for unknown IDs.
+        """
+        if self.user_allowed(user_id):
+            return {
+                "allowed": True,
+                "action": action,
+                "ephemeral": True,
+                "content": "✅ คำสั่งได้รับอนุญาต กำลังส่งคำสั่งไปยัง Gateway",
+            }
+        log.warning("Unauthorized Discord door action: user=%s action=%s", user_id or "unknown", action)
+        return {
+            "allowed": False,
+            "action": action,
+            "ephemeral": True,
+            "content": f"{DENIED_TITLE}\n{DENIED_MESSAGE}",
+        }
 
 
 def _text(value: object, fallback: str = "—") -> str:
