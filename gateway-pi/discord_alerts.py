@@ -6,6 +6,7 @@ import json
 import logging
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -105,6 +106,12 @@ def _safe_url(value: object) -> str:
     return url if url.startswith(("https://", "http://")) else ""
 
 
+def _fragment_url(url: str, fragment: str) -> str:
+    """Add a page fragment without breaking an existing query string."""
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, fragment))
+
+
 def build_embed(meta: Dict[str, object], image_url: str, config: DiscordConfig) -> Dict[str, object]:
     """Build the visual embed separately so it can be tested without Discord."""
     event_id = _text(meta.get("event_id"), "ไม่มี event id")
@@ -142,12 +149,20 @@ def build_payload(meta: Dict[str, object], image_url: str, config: DiscordConfig
     if dashboard_url:
         payload["components"] = [{
             "type": 1,
-            "components": [{
-                "type": 2,
-                "style": 5,
-                "label": "เปิด Dashboard",
-                "url": dashboard_url,
-            }],
+            "components": [
+                {
+                    "type": 2,
+                    "style": 5,
+                    "label": "✅ เปิดประตู",
+                    "url": _fragment_url(dashboard_url, "door"),
+                },
+                {
+                    "type": 2,
+                    "style": 5,
+                    "label": "❌ ไม่เปิดประตู",
+                    "url": _fragment_url(dashboard_url, "events"),
+                },
+            ],
         }]
     return payload
 

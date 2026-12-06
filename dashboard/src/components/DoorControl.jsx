@@ -32,7 +32,7 @@ export default function DoorControl({ data: d, door, ready, pending, message, re
     : message || 'พร้อมรับคำสั่ง';
 
   return (
-    <article className="card control-card">
+    <article id="door" className="card control-card">
       <div className="card-heading">
         <div><span className="eyebrow">ประตูโรงจอดรถ</span><h2>ควบคุมประตู</h2></div>
         <Badge tone={tone}>{DOORS[door]}</Badge>
