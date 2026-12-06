@@ -1,5 +1,5 @@
 /*
- * Smart Garage: Sensor Node firmware (ESP32 DOIT, Arduino)
+ * Smart Garage: Sensor Node firmware (ESP32-S3 or ESP32 DOIT, Arduino; pins per board in include/pins.h)
  *
  * Each feature lives in its own file:
  *   link.cpp         Wi-Fi UDP link to the gateway: framing, ACK/retry (E4)
@@ -9,6 +9,7 @@
  *
  * Status: ultrasonic -> gateway path written; env sensors not wired/tested yet.
  */
+#ifndef ULTRASONIC_TEST  /* env "ultrasonic_test" builds src/ultrasonic_test.cpp instead */
 #include <Arduino.h>
 #include "config.h"
 #include "garage_protocol.h"
@@ -105,3 +106,4 @@ void loop() {
 #endif
   delay(5);
 }
+#endif

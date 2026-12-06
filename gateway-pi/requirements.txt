@@ -1,0 +1,2 @@
+# Optional dependency for Discord reaction controls.
+discord.py>=2.3,<3

@@ -231,7 +231,8 @@ def _float_env(env: Dict[str, str], key: str, default: float) -> float:
 def from_env(env: Dict[str, str]) -> Optional[DiscordAlerts]:
     """Create an alert sender from gateway environment values, or disable it."""
     webhook = env.get("DISCORD_WEBHOOK_URL", "").strip()
-    if not webhook:
+    bot_token = env.get("DISCORD_BOT_TOKEN", "").strip()
+    if not webhook and not bot_token:
         return None
     allowed_user_ids = frozenset(
         item.strip()
@@ -244,6 +245,6 @@ def from_env(env: Dict[str, str]) -> Optional[DiscordAlerts]:
         username=env.get("DISCORD_USERNAME", DEFAULT_USERNAME),
         timeout_s=_float_env(env, "DISCORD_TIMEOUT_S", 10.0),
         cooldown_s=_float_env(env, "DISCORD_COOLDOWN_S", 30.0),
-        bot_token=env.get("DISCORD_BOT_TOKEN", ""),
+        bot_token=bot_token,
         allowed_user_ids=allowed_user_ids,
     )
