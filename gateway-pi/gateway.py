@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import logging
 import time
+import uuid
 from typing import Optional
 
 import garage_protocol as gp
@@ -218,8 +219,20 @@ def main() -> None:
         stoppers.append(snapshots.stop)
         discord_alerts = discord_from_env(env)
         if discord_alerts:
-            snapshots.on_uploaded(discord_alerts.on_snapshot_uploaded)
-            log.info("Discord alerts: enabled for unknown faces")
+            from discord_bot import from_env as discord_bot_from_env
+
+            def discord_door_action(action: str):
+                return door.door.request(uuid.uuid4().hex, action)
+
+            discord_bot = discord_bot_from_env(discord_alerts.config, env, discord_door_action)
+            if discord_bot:
+                discord_bot.start()
+                stoppers.insert(0, discord_bot.stop)
+                snapshots.on_uploaded(discord_bot.enqueue_alert)
+                log.info("Discord Bot: reaction controls enabled")
+            else:
+                snapshots.on_uploaded(discord_alerts.on_snapshot_uploaded)
+                log.info("Discord alerts: webhook enabled for unknown faces")
 
         # eventId of the last "unknown visitor" event: if the same visit is recognised a moment later
         # (VisitDecider.late), the recognised event replaces it on the dashboard.
