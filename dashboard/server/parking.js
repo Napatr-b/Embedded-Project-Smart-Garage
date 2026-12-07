@@ -50,6 +50,15 @@ function mockStore() {
           b.ingested_at.localeCompare(a.ingested_at) ||
           (b.event_id > a.event_id ? 1 : -1))[0];
     },
+    async recent(gatewayId, since) {
+      const all = [...rows.values()]
+        .filter((row) => row.gateway_id === gatewayId && row.event_type === eventType)
+        .sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+      return {
+        rows: all.filter((row) => row.occurred_at >= since),
+        before: all.filter((row) => row.occurred_at < since).at(-1),
+      };
+    },
   };
 }
 
@@ -82,9 +91,18 @@ export function parkingHandler(env, { local = false } = {}) {
     try {
       if (req.method === 'GET') {
         const row = await store.latest(gatewayId);
-        return reply(200, {
-          state: row?.state_to ?? 'UNKNOWN', occurred_at: normalizeTime(row?.occurred_at),
-        });
+        const body = { state: row?.state_to ?? 'UNKNOWN', occurred_at: normalizeTime(row?.occurred_at) };
+        // ?hours=24: also the bay's changes in that window, for the dashboard's occupancy timeline.
+        const hours = Number(new URL(req.url || '/', 'http://x').searchParams.get('hours'));
+        if (hours > 0) {
+          const since = new Date(Date.now() - Math.min(hours, 48) * 3600e3).toISOString();
+          const { rows, before } = await store.recent(gatewayId, since);
+          const change = (r) => ({ state: r.state_to, occurred_at: normalizeTime(r.occurred_at) });
+          body.since = since;
+          body.start_state = before?.state_to ?? 'UNKNOWN';
+          body.changes = rows.map(change).filter((c) => c.occurred_at);
+        }
+        return reply(200, body);
       }
       if (req.method !== 'POST') {
         res.setHeader('Allow', 'GET, POST');

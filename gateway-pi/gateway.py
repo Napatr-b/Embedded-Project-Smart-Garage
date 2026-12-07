@@ -133,12 +133,21 @@ def main() -> None:
 
     ldr_dark_is_high = env.get("LDR_DARK_IS_HIGH", "0").strip().lower() in ("1", "true", "yes")
 
+    bay: dict = {}
+
     def live_fields() -> dict:
         fields = door_fields()
         fields["enrolled"] = vision.enrolled() if vision else None  # names only, for the dashboard list
         # The LDR's direction depends on the wiring (node config.h LDR_DARK_IS_HIGH): the dashboard needs it
         # to turn the raw ADC value into a brightness percentage. Keep the two settings the same.
         fields["ldrDarkIsHigh"] = ldr_dark_is_high
+        # Bay: the confirmed state right now (not only at the moment it changed) and the thresholds, so the
+        # dashboard can draw the distance gauge. None until the first confirmed reading after start.
+        svc = bay.get("parking")  # set once the parking service has started
+        if svc:
+            fields["occupied"] = svc.detector.state
+            fields["occupiedBelowCm"] = svc.cfg.occupied_mm / 10
+            fields["vacantAboveCm"] = svc.cfg.vacant_mm / 10
         return fields
 
     telemetry.live = live_fields
@@ -199,6 +208,7 @@ def main() -> None:
             mqtt.event("OCCUPANCY_CHANGED", "occupied" if occupied else "vacant")
 
     parking = ParkingService(api, pcfg, on_change=on_parking).start()
+    bay["parking"] = parking
     stoppers.append(parking.stop)
     # Environment history for the dashboard's 24 h chart (M5): one averaged row every READINGS_EVERY_S.
     readings = ReadingsRecorder(api, pcfg.node_id, float(env.get("READINGS_EVERY_S", "120"))).start()

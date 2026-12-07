@@ -125,3 +125,29 @@ test('parking logs Supabase diagnostics without exposing upstream content', asyn
     'Supabase Data API returned HTTP 404: Request to /rest/v1/garage_events (schema public) failed',
   ]);
 });
+
+test('GET ?hours=24 adds the window start state and the changes in it', async (t) => {
+  const { parkingHandler: handler } = await import('../server/parking.js');
+  const env = { PARKING_DEVICE_TOKEN: 'tok', PARKING_MOCK: '1' };
+  const h = handler(env, { local: true });
+  const { createServer } = await import('node:http');
+  const server = createServer(h);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/api/parking`;
+  const post = (id, occupied, at) => fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+    body: JSON.stringify({ event_id: id, gateway_id: 'garage-01', occupied, occurred_at: at }),
+  });
+  const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  await post('old', true, ago(30));
+  await post('in1', false, ago(3));
+  await post('in2', true, ago(1));
+  const body = await (await fetch(url + '?hours=24')).json();
+  assert.equal(body.state, 'OCCUPIED');
+  assert.equal(body.start_state, 'OCCUPIED');
+  assert.deepEqual(body.changes.map((c) => c.state), ['VACANT', 'OCCUPIED']);
+  const plain = await (await fetch(url)).json();
+  assert.equal(plain.changes, undefined);
+});
