@@ -195,4 +195,4 @@ Enrollment events also carry `enroll`: `{step, hint?, index, of, count, total, s
 
 ## Face events: unknown, then recognised
 
-An UNKNOWN decision needs 5 unmatched face frames over at least `VISION_UNKNOWN_AFTER_S` (default 2 s). If the same visit is recognised afterwards, the gateway opens the door and sends `FACE_MATCHED` with `replacesEventId` = the earlier `FACE_UNKNOWN` event; the dashboard replaces that entry. Both snapshots stay in Supabase as the record of what was decided when.
+An UNKNOWN decision needs 5 unmatched face frames over at least `VISION_UNKNOWN_AFTER_S` (default 3 s) of continuous face presence, with no known match in the visit. If the same visit is recognised afterwards, the gateway opens the door and sends `FACE_MATCHED` with `replacesEventId` = the earlier `FACE_UNKNOWN` event; the dashboard replaces that entry. Both snapshots stay in Supabase as the record of what was decided when.

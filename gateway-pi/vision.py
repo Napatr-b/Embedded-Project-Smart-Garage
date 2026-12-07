@@ -48,7 +48,7 @@ class VisionConfig:
     window: int = 5
     need: int = 3
     absent_s: float = 3.0  # no face for this long = the visit is over
-    unknown_after_s: float = 2.0  # a face must be unmatched this long before it is reported as a stranger
+    unknown_after_s: float = 3.0  # a face must be unmatched this long before it is reported as a stranger
     camera: int = 0
 
     @staticmethod
@@ -58,7 +58,7 @@ class VisionConfig:
             motion_threshold=float(env.get("VISION_MOTION_THRESHOLD", "6")),
             # Timing knobs (lower = snappier for bench tests; keep the defaults for the demo)
             absent_s=float(env.get("VISION_ABSENT_S", "3")),
-            unknown_after_s=float(env.get("VISION_UNKNOWN_AFTER_S", "2")),
+            unknown_after_s=float(env.get("VISION_UNKNOWN_AFTER_S", "3")),
             blocked_hold_s=float(env.get("VISION_BLOCKED_HOLD_S", "2")),
             window=int(env.get("VISION_WINDOW", "5")),
             need=int(env.get("VISION_NEED", "3")),
@@ -73,8 +73,9 @@ class VisitDecider:
     """One decision per visit from noisy per-frame results. Pure logic (no camera), so it is unit-tested.
 
     A person walking up is often not recognised in the first frames (far away, turned, blurred). So:
-    - UNKNOWN needs `window` face frames without a match AND at least `unknown_after_s` since the visit began,
-      giving an enrolled person time to be recognised before anyone is reported as a stranger.
+    - UNKNOWN needs `window` face frames without a match AND at least `unknown_after_s` seconds of continuous
+      unmatched presence. Any known match in the visit suppresses UNKNOWN, preventing a temporarily missed
+      recognition from notifying as a stranger.
     - After UNKNOWN the decider keeps watching. If the same visit then reaches `need` matches, it returns
       RECOGNIZED once more with `late = True`: the gateway opens the door and replaces the UNKNOWN event, so
       the dashboard never shows "unknown visitor" for someone the door let in.
@@ -85,6 +86,8 @@ class VisitDecider:
         self._frames: Deque[Tuple[Optional[str], float]] = deque(maxlen=window)
         self._last_face = -1e9
         self._visit_start = 0.0
+        self._unknown_since: Optional[float] = None
+        self._known_seen = False
         self.decided: Optional[str] = None  # None | "UNKNOWN" | "RECOGNIZED" for the current visit
         self.late = False  # the last decision corrects an UNKNOWN of the same visit
 
@@ -93,6 +96,12 @@ class VisitDecider:
             if now - self._last_face > self.absent_s:
                 self._frames.clear()
                 self.decided = None  # visit over: the next face starts a new one
+                self._unknown_since = None
+                self._known_seen = False
+            else:
+                # UNKNOWN requires continuous face presence, not stale frames
+                # separated by a period where no face was visible.
+                self._unknown_since = None
             return None
         if not self._frames and self.decided is None:
             self._visit_start = now
@@ -101,14 +110,20 @@ class VisitDecider:
             return None
         self._frames.append(result)
         names = Counter(name for name, _ in self._frames if name is not None)
+        if result[0] is not None:
+            self._known_seen = True
+        elif self._unknown_since is None:
+            self._unknown_since = now
         if names:
             name, count = names.most_common(1)[0]
             if count >= self.need:
                 self.late = self.decided == "UNKNOWN"
                 self.decided = "RECOGNIZED"
                 return "RECOGNIZED", name, max(s for n, s in self._frames if n == name)
-        if self.decided is None and len(self._frames) == self.window \
-                and now - self._visit_start >= self.unknown_after_s:
+        if (self.decided is None and not self._known_seen
+                and len(self._frames) == self.window
+                and self._unknown_since is not None
+                and now - self._unknown_since >= self.unknown_after_s):
             self.late = False
             self.decided = "UNKNOWN"
             return "UNKNOWN", None, max(s for _, s in self._frames)
