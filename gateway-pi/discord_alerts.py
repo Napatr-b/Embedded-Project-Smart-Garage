@@ -160,7 +160,7 @@ def build_payload(meta: Dict[str, object], image_url: str, config: DiscordConfig
                 {
                     "type": 2,
                     "style": 5,
-                    "label": "❌ ไม่เปิดประตู",
+                    "label": "❌ ปิดประตู",
                     "url": _fragment_url(dashboard_url, "events"),
                 },
             ],
