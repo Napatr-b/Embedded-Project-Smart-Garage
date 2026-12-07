@@ -120,6 +120,9 @@ export function parsePayload(kind, raw, expectedDeviceId) {
     )
       throw new Error('ค่า enrolled ไม่ถูกต้อง');
     // Why the door is open: remote = held from the dashboard, face = enrolled person, car = car just moved.
+    // When the bay's current state was confirmed by the gateway (for "parked for 2 h").
+    if (p.occupiedSince != null && (typeof p.occupiedSince !== 'string' || !Number.isFinite(Date.parse(p.occupiedSince))))
+      p.occupiedSince = null;
     if (p.holdReason != null && !['remote', 'face', 'car'].includes(p.holdReason))
       throw new Error('ค่า holdReason ไม่ถูกต้อง');
     for (const k of [
@@ -164,6 +167,7 @@ export function parsePayload(kind, raw, expectedDeviceId) {
         'ldrDarkIsHigh',
         'occupiedBelowCm',
         'vacantAboveCm',
+        'occupiedSince',
       ].map((k) => [k, p[k] ?? null]),
     );
   }

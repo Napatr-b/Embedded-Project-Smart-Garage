@@ -139,3 +139,39 @@ def test_config_rejects_plain_http_and_accepts_old_style_url():
         ApiConfig.from_env({"API_BASE_URL": "http://example.com", "API_DEVICE_TOKEN": "x"})
     cfg = ApiConfig.from_env({"API_BASE_URL": "https://a.vercel.app/api/parking/", "API_DEVICE_TOKEN": "x"})
     assert cfg.url("/api/snapshot") == "https://a.vercel.app/api/snapshot"
+
+
+def test_thresholds_in_cm_override_mm():
+    from parking import ParkingConfig
+    cfg = ParkingConfig.from_env({"PARKING_OCCUPIED_CM": "8", "PARKING_VACANT_CM": "12.5", "PARKING_OCCUPIED_MM": "600"})
+    assert (cfg.occupied_mm, cfg.vacant_mm) == (80, 125)
+    assert ParkingConfig.from_env({}).occupied_mm == 600  # old default still works
+
+
+def test_confirm_seconds_ignores_a_hand_passing_by():
+    from parking import OccupancyDetector
+    t = [0.0]
+    d = OccupancyDetector(100, 150, confirm=2, confirm_s=5, clock=lambda: t[0])
+    for _ in range(3):  # 3 car readings within 2 s: not long enough
+        assert d.update(50) is None
+        t[0] += 1
+    assert d.update(300) is None  # hand gone
+    for i in range(7):
+        result = d.update(50)
+        t[0] += 1
+    assert d.state is True and d.since.endswith("Z")
+
+
+def test_terminal_shows_the_reading(caplog):
+    import logging
+    from cloud_api import ApiConfig
+    from outbox import SENT, Outbox
+    from parking import ParkingConfig, ParkingService
+    import tempfile, pathlib
+    db = pathlib.Path(tempfile.mkdtemp()) / "o.db"
+    svc = ParkingService(ApiConfig("http://x", "t", "garage-01"),
+                         ParkingConfig(occupied_mm=150, vacant_mm=250, log_every_s=0.001),
+                         outbox=Outbox("parking_outbox", db), send=lambda m, b: (SENT, "ok"))
+    with caplog.at_level(logging.INFO, logger="parking"):
+        svc.on_distance(1, 123)
+    assert "bay: 12.3 cm -> car (<= 15 cm) | state UNKNOWN, changing: 1/3 readings" in caplog.text

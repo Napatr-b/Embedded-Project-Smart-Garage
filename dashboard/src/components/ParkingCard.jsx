@@ -3,7 +3,6 @@ import { thaiDuration, timeline } from '../services/occupancy.js';
 
 // Bay card: is the bay free, for how long, the live ultrasonic distance against the thresholds,
 // and a 24 h occupancy timeline (from the parking events stored in Supabase).
-const GAUGE_MAX_CM = 150;
 
 const hhmm = (t) => new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
 
@@ -11,13 +10,18 @@ export default function ParkingCard({ data: d, parking, gatewayOnline, now }) {
   const stored = parking.data?.state;
   // Live state from the gateway first (sent every heartbeat), else the last stored change.
   const occupied = d.occupied ?? (stored === 'OCCUPIED' ? true : stored === 'VACANT' ? false : null);
+  // How long: the gateway's own confirm time first (live), else the last stored change if it matches.
+  const liveSince = Date.parse(d.occupiedSince);
   const lastChange = Date.parse(parking.data?.occurred_at);
   const storedMatches = (stored === 'OCCUPIED') === occupied && stored !== 'UNKNOWN';
-  const since = storedMatches && Number.isFinite(lastChange) ? now - lastChange : null;
+  const since = d.occupied != null && Number.isFinite(liveSince) ? Math.max(0, now - liveSince)
+    : storedMatches && Number.isFinite(lastChange) ? Math.max(0, now - lastChange) : null;
 
   const cm = d.distanceCm;
   const occBelow = d.occupiedBelowCm ?? 60;
   const vacAbove = d.vacantAboveCm ?? 80;
+  // Scale to the thresholds, so a tabletop model (e.g. 8 / 12 cm) gets a readable gauge too.
+  const GAUGE_MAX_CM = Math.max(10, Math.ceil((vacAbove * 1.6) / 5) * 5);
   const pct = (v) => `${Math.min(100, Math.max(0, (v / GAUGE_MAX_CM) * 100))}%`;
 
   const { segments, entries, occupiedMs } = timeline(parking.data?.history, now);

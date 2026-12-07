@@ -146,6 +146,7 @@ def main() -> None:
         svc = bay.get("parking")  # set once the parking service has started
         if svc:
             fields["occupied"] = svc.detector.state
+            fields["occupiedSince"] = svc.detector.since  # when the current state was confirmed (UTC)
             fields["occupiedBelowCm"] = svc.cfg.occupied_mm / 10
             fields["vacantAboveCm"] = svc.cfg.vacant_mm / 10
         return fields
@@ -214,8 +215,9 @@ def main() -> None:
     readings = ReadingsRecorder(api, pcfg.node_id, float(env.get("READINGS_EVERY_S", "120"))).start()
     stoppers.append(readings.stop)
 
-    log.info("parking: node %d, occupied <= %d mm, vacant >= %d mm, %d readings to confirm",
-             pcfg.node_id, pcfg.occupied_mm, pcfg.vacant_mm, pcfg.confirm)
+    log.info("parking: node %d, car at <= %g cm, empty at >= %g cm, change after %d readings%s",
+             pcfg.node_id, pcfg.occupied_mm / 10, pcfg.vacant_mm / 10, pcfg.confirm,
+             f" over {pcfg.confirm_s:g} s" if pcfg.confirm_s else "")
 
     # Bay sensor (HC-SR04): on the sensor node (default) or wired to the Pi itself (ULTRASONIC_SOURCE=pi),
     # e.g. when the node board cannot supply the sensor's 5 V. Same parking logic either way.
