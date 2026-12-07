@@ -1,4 +1,4 @@
-"""Door controller: top-hinged flap moved by a servo at the top, hall sensor confirms "closed" (M2, M7).
+"""Door controller: top-hinged flap moved by a servo at the top; a hall sensor reports whether it is shut tight (M2, M7).
 
 States: Unknown, Closed, Opening, Open, Closing, Stopped, Fault (docs/integration-contract.md).
 
@@ -11,9 +11,11 @@ Safety rules (rubric 4.3, design review issue 1):
   (the camera watches the approach, not the swing of the flap); DOOR_REMOTE_CAMERA_CHECK=1 applies the camera
   check to it too. Stop is always available.
 - Opening is never held back by the camera: a stranger in view does not stop the owner opening remotely.
-- Closed is only reported when the hall sensor confirms it. If the servo reached the closed angle but the
-  hall sensor does not confirm within the movement timeout -> Fault. Fault needs a local check: motion
-  commands are refused until the gateway restarts (it re-homes to closed at start).
+- The hall sensor only REPORTS: Closed means the servo reached the closed angle; the hall sensor then says
+  whether the flap is really shut tight (magnet at the sensor). It never moves, stops or faults the door.
+  If the door is Closed but the hall sensor sees no magnet, a DOOR_NOT_SHUT event warns (dashboard + log),
+  so a flap that is stuck half open is still noticed. Opening too slowly -> Fault (movement timeout).
+  Fault needs a local check: motion commands are refused until the gateway restarts.
 - Stop freezes the door where it is. Remote commands still pass these local rules.
 - If the Pi crashes or loses power the servo goes limp and gravity closes the flap (fail-safe).
 
@@ -43,7 +45,8 @@ UNKNOWN, CLOSED, OPENING, OPEN, CLOSING, STOPPED, FAULT = (
 class DoorConfig:
     driver: str = "none"  # none | hardware | gpiozero | sim
     servo_pin: int = 18
-    hall_pin: Optional[int] = 17  # None = no hall sensor wired (Closed can then never be confirmed)
+    hall_pin: Optional[int] = 17  # None = no hall sensor wired (shut-tight can then never be confirmed)
+    hall_active_low: bool = True  # True: output LOW when the magnet is there (A3144, KY-003); False: HIGH
     closed_angle: float = 0.0
     open_angle: float = 90.0
     travel_s: float = 2.0  # time for a full open or close sweep (slow = safe)
@@ -67,6 +70,7 @@ class DoorConfig:
             driver=env.get("DOOR_SERVO_DRIVER", "none").strip().lower(),
             servo_pin=int(env.get("DOOR_SERVO_PIN", "18")),
             hall_pin=None if hall.lower() in ("", "none") else int(hall),
+            hall_active_low=env.get("DOOR_HALL_ACTIVE", "low").strip().lower() != "high",
             closed_angle=float(env.get("DOOR_CLOSED_ANGLE", "0")),
             open_angle=float(env.get("DOOR_OPEN_ANGLE", "90")),
             travel_s=float(env.get("DOOR_TRAVEL_S", "2")),
@@ -261,7 +265,7 @@ class DoorController:
                 self._events.append(("DOOR_REVERSED", "doorway blocked while closing: opening again"))
                 return
             if now - self._started > contract.MOVEMENT_TIMEOUT_MS / 1000:
-                self._fault("movement_timeout" if self.state == OPENING else "hall_sensor_did_not_confirm_closed")
+                self._fault("movement_timeout")
                 return
             self._step(now)
             if self.angle == self._target:
@@ -270,14 +274,15 @@ class DoorController:
                     self._hold_open(self._open_reason or "face")
                     self._finish("DOOR_OPEN", "open (servo at open angle)")
                 else:
+                    # Closed = servo at the closed angle. The hall sensor only says how well it is shut.
                     hall = self._hall_closed()
-                    if hall is True:
-                        self.state, self._closed_at, self.released = CLOSED, now, False
-                        self._finish("DOOR_CLOSED", "closed (hall sensor confirmed)")
-                    elif hall is None:  # no hall sensor wired: closed by angle only, reported as unconfirmed
-                        self.state, self._closed_at, self.released = CLOSED, now, False
-                        self._finish("DOOR_CLOSED", "closed (servo angle only, no hall sensor)")
-                    # else: servo is at the closed angle, wait for the hall sensor until the timeout
+                    self.state, self._closed_at, self.released = CLOSED, now, False
+                    self._finish("DOOR_CLOSED", "closed, shut tight (hall sensor sees the magnet)" if hall is True
+                                 else "closed (servo angle; no hall sensor)" if hall is None
+                                 else "closed (servo angle)")
+                    if hall is False:
+                        self._events.append(("DOOR_NOT_SHUT", "closed by the servo but the hall sensor sees no "
+                                             "magnet: check that nothing blocks the flap"))
 
     # ---- outputs
 
@@ -348,7 +353,7 @@ class DoorController:
         if self.state in (OPENING, CLOSING):
             self.state = STOPPED
             self._events.append(("DOOR_STOPPED", why))
-        if self.state == STOPPED and self.angle == self.cfg.closed_angle and self._hall_closed() is True:
+        if self.state == STOPPED and self.angle == self.cfg.closed_angle:
             self.state = CLOSED
 
     def _fault(self, reason: str) -> None:
@@ -447,12 +452,22 @@ class GpiozeroServo:
 
 
 class HallSensor:
-    """Hall sensor with open-collector output: LOW when the magnet (door) is there. Internal pull-up to 3.3 V."""
+    """Hall sensor at the closed position: True = magnet there (flap shut tight). Read only, never commands.
 
-    def __init__(self, pin: int) -> None:
+    Most modules (A3144, KY-003) pull the output LOW when the magnet is there (open collector + the Pi's
+    internal pull-up to 3.3 V): DOOR_HALL_ACTIVE=low. Modules that output HIGH: DOOR_HALL_ACTIVE=high.
+    Each change is logged, so the right setting is easy to see: move the magnet and watch the terminal.
+    """
+
+    def __init__(self, pin: int, active_low: bool = True) -> None:
         from gpiozero import Button
 
-        self.input = Button(pin, pull_up=True, bounce_time=0.02)
+        self.pin = pin
+        # pull_up=True: pressed = LOW; pull_up=False: pull-down, pressed = HIGH (gpiozero picks active_state).
+        self.input = Button(pin, pull_up=active_low, bounce_time=0.02)
+        self.input.when_pressed = lambda: log.info("hall GPIO%d: magnet detected (door shut tight)", pin)
+        self.input.when_released = lambda: log.info("hall GPIO%d: no magnet (door not shut)", pin)
+        log.info("hall GPIO%d: %s right now", pin, "magnet detected" if self.input.is_pressed else "no magnet")
 
     def closed(self) -> Optional[bool]:
         return bool(self.input.is_pressed)
@@ -501,9 +516,9 @@ class DoorService:
         elif cfg.enabled:
             self.servo = make_servo(cfg)
             if cfg.hall_pin is not None:
-                hall = HallSensor(cfg.hall_pin).closed
+                hall = HallSensor(cfg.hall_pin, cfg.hall_active_low).closed
             else:
-                log.warning("no hall sensor (DOOR_HALL_PIN=none): 'Closed' can never be confirmed")
+                log.warning("no hall sensor (DOOR_HALL_PIN=none): can't tell whether the door is shut tight")
         self.door = DoorController(cfg, self.servo.set_angle if self.servo else (lambda a: None), hall,
                                    doorway_blocked, release=self.servo.close if self.servo else (lambda: None),
                                    welcome=welcome)

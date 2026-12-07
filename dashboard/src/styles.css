@@ -1246,3 +1246,6 @@ main {
   .hero-grid > .control-card .door-status-board { flex: none; }
 }
 @media (max-width: 600px) { .side-grid { grid-template-columns: 1fr; } }
+
+/* Space between the hero row and the visitor-history / device-health row */
+.hero-grid + .support-grid { margin-top: 18px; }

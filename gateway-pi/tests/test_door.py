@@ -65,17 +65,30 @@ def test_open_moves_slowly_then_completes():
     assert max(abs(b - a) for a, b in zip(r.angles, r.angles[1:])) < 2  # small steps, no jump
 
 
-def test_close_completes_only_when_the_hall_sensor_confirms():
+def test_hall_sensor_only_reports_and_never_faults_the_door():
     r = Rig().homed()
     r.door.request("c1", "open")
     r.run(2.5)
     r.door.take_acks()
-    r.hall_works = False  # e.g. the magnet fell off
+    r.door.take_events()
+    r.hall_works = False  # e.g. the magnet fell off, or something keeps the flap from shutting
     r.door.request("c2", "close")
     r.run(TIMEOUT + 0.5)
-    assert r.door.state == FAULT
-    assert r.door.take_acks() == [("c2", "rejected", "hall_sensor_did_not_confirm_closed")]
-    assert r.door.request("c3", "open") == ("rejected", "fault_or_unknown_requires_local_inspection")
+    assert r.door.state == CLOSED  # closed by the servo angle; no Fault
+    assert ("c2", "completed", None) in r.door.take_acks()
+    assert any(e[0] == "DOOR_NOT_SHUT" for e in r.door.take_events())
+    assert r.door.door_closed() is False  # reported to the dashboard as "not shut tight"
+    assert r.door.request("c3", "open") == ("accepted", None)  # the door keeps working
+
+
+def test_hall_sensor_confirms_shut_tight():
+    r = Rig().homed()
+    r.door.request("c1", "open")
+    r.run(2.5)
+    r.door.request("c2", "close")
+    r.run(2.5)
+    assert r.door.state == CLOSED and r.door.door_closed() is True
+    assert not any(e[0] == "DOOR_NOT_SHUT" for e in r.door.take_events())
 
 
 def test_without_a_hall_sensor_closed_is_by_angle_only():

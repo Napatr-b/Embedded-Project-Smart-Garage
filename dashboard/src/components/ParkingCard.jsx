@@ -1,10 +1,8 @@
 import { Badge } from './Common.jsx';
-import { thaiDuration, timeline } from '../services/occupancy.js';
+import { thaiDuration } from '../services/occupancy.js';
 
 // Bay card: is the bay free, for how long, the live ultrasonic distance against the thresholds,
-// and a 24 h occupancy timeline (from the parking events stored in Supabase).
-
-const hhmm = (t) => new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+// (Supabase keeps every change; GET /api/parking?hours=24 can return them if a timeline is wanted again.)
 
 export default function ParkingCard({ data: d, parking, gatewayOnline, now }) {
   const stored = parking.data?.state;
@@ -24,8 +22,6 @@ export default function ParkingCard({ data: d, parking, gatewayOnline, now }) {
   const GAUGE_MAX_CM = Math.max(10, Math.ceil((vacAbove * 1.6) / 5) * 5);
   const pct = (v) => `${Math.min(100, Math.max(0, (v / GAUGE_MAX_CM) * 100))}%`;
 
-  const { segments, occupiedMs } = timeline(parking.data?.history, now);
-  const windowStart = parking.data?.history?.since;
 
   const title = occupied == null ? 'ยังไม่ทราบสถานะ' : occupied ? 'มีรถจอดอยู่' : 'ว่าง พร้อมจอด';
   const sinceText = since == null ? '' : `${occupied ? 'จอดมาแล้ว' : 'ว่างมาแล้ว'} ${thaiDuration(since)}`;
@@ -70,27 +66,6 @@ export default function ParkingCard({ data: d, parking, gatewayOnline, now }) {
         <div className="bay-legend"><span><i className="car" />มีรถ</span><span><i className="unsure" />ไม่แน่ใจ</span><span><i className="free" />ว่าง</span></div>
       </div>
 
-      <div className="bay-timeline">
-        <div className="bay-gauge-head">
-          <span>24 ชั่วโมงล่าสุด</span>
-          <strong>{parking.data?.history ? `จอดรวม ${thaiDuration(occupiedMs)}` : '—'}</strong>
-        </div>
-        {segments.length ? (
-          <>
-            <div className="bay-strip" role="img" aria-label={`ช่วงที่มีรถจอดใน 24 ชั่วโมง: จอดรวม ${thaiDuration(occupiedMs)}`}>
-              {segments.map((s) => (
-                <i key={s.from} className={s.state.toLowerCase()}
-                  style={{ left: `${((s.from - windowStart) / (now - windowStart)) * 100}%`,
-                    width: `${((s.to - s.from) / (now - windowStart)) * 100}%` }}
-                  title={`${hhmm(s.from)}–${hhmm(s.to)} ${s.state === 'OCCUPIED' ? 'มีรถ' : s.state === 'VACANT' ? 'ว่าง' : 'ไม่ทราบ'}`} />
-              ))}
-            </div>
-            <div className="bay-scale"><span>{hhmm(windowStart)}</span><span>ตอนนี้</span></div>
-          </>
-        ) : (
-          <small className="subtle">{parking.failed ? 'โหลดประวัติไม่สำเร็จ' : 'ยังไม่มีข้อมูล'}</small>
-        )}
-      </div>
     </article>
   );
 }

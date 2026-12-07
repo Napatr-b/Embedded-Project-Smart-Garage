@@ -24,8 +24,10 @@ test('closed without a hall sensor is shown as closed by angle, not unknown', ()
   const noSensor = telemetry({ door: 'Closed', doorClosed: null });
   assert.equal(noSensor.door, 'Closed');
   assert.equal(noSensor.closedByAngle, true);
-  const contradicted = telemetry({ door: 'Closed', doorClosed: false });
-  assert.equal(contradicted.door, null); // the sensor says open: stay unknown
+  const notShut = telemetry({ door: 'Closed', doorClosed: false });
+  assert.equal(notShut.door, 'Closed'); // the hall sensor only reports "not shut tight"
+  assert.equal(notShut.closedByAngle, true);
+  assert.equal(notShut.doorClosed, false);
 });
 
 test('a close command completes without a hall sensor (no false timeout)', () => {

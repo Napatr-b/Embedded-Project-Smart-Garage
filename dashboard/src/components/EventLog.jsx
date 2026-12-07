@@ -10,6 +10,7 @@ const LABELS = {
   DOOR_OPEN: 'ประตูเปิด',
   DOOR_OPENING: 'กำลังเปิดประตู',
   DOOR_CLOSED: 'ประตูปิด',
+  DOOR_NOT_SHUT: 'ประตูปิดไม่สนิท',
   DOOR_AUTO_CLOSE: 'ปิดอัตโนมัติ',
   DOOR_STOPPED: 'หยุดประตู',
   DOOR_REVERSED: 'มีคนหน้าประตู เปิดกลับ',
