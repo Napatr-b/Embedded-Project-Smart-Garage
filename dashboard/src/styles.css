@@ -1235,3 +1235,14 @@ main {
 .bay-legend { display: flex; gap: 12px; margin-top: 4px; font-size: 10px; color: #8a7462; }
 .bay-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; vertical-align: middle; }
 .bay-legend i.car { background: #f4c98d; } .bay-legend i.unsure { background: #ece3d6; } .bay-legend i.free { background: #bfe3c8; }
+
+/* Hero row: the side cards size to their content (the bay card grew), the door card fills the height */
+.side-grid { grid-template-rows: auto 1fr; }
+.hero-grid > .control-card { display: flex; flex-direction: column; }
+.hero-grid > .control-card .door-status-board { flex: 1; align-content: center; }
+@media (max-width: 900px) { .side-grid { grid-template-rows: auto; align-items: stretch; } }
+@media (max-width: 900px) {
+  .control-card { min-height: 0; }
+  .hero-grid > .control-card .door-status-board { flex: none; }
+}
+@media (max-width: 600px) { .side-grid { grid-template-columns: 1fr; } }

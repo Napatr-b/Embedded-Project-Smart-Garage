@@ -24,7 +24,7 @@ export default function ParkingCard({ data: d, parking, gatewayOnline, now }) {
   const GAUGE_MAX_CM = Math.max(10, Math.ceil((vacAbove * 1.6) / 5) * 5);
   const pct = (v) => `${Math.min(100, Math.max(0, (v / GAUGE_MAX_CM) * 100))}%`;
 
-  const { segments, entries, occupiedMs } = timeline(parking.data?.history, now);
+  const { segments, occupiedMs } = timeline(parking.data?.history, now);
   const windowStart = parking.data?.history?.since;
 
   const title = occupied == null ? 'ยังไม่ทราบสถานะ' : occupied ? 'มีรถจอดอยู่' : 'ว่าง พร้อมจอด';
@@ -73,11 +73,11 @@ export default function ParkingCard({ data: d, parking, gatewayOnline, now }) {
       <div className="bay-timeline">
         <div className="bay-gauge-head">
           <span>24 ชั่วโมงล่าสุด</span>
-          <strong>{parking.data?.history ? `รถเข้า ${entries} ครั้ง · จอดรวม ${thaiDuration(occupiedMs)}` : '—'}</strong>
+          <strong>{parking.data?.history ? `จอดรวม ${thaiDuration(occupiedMs)}` : '—'}</strong>
         </div>
         {segments.length ? (
           <>
-            <div className="bay-strip" role="img" aria-label={`ช่วงที่มีรถจอดใน 24 ชั่วโมง: ${entries} ครั้ง`}>
+            <div className="bay-strip" role="img" aria-label={`ช่วงที่มีรถจอดใน 24 ชั่วโมง: จอดรวม ${thaiDuration(occupiedMs)}`}>
               {segments.map((s) => (
                 <i key={s.from} className={s.state.toLowerCase()}
                   style={{ left: `${((s.from - windowStart) / (now - windowStart)) * 100}%`,
