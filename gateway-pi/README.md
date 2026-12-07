@@ -7,7 +7,7 @@ Python: standard library, plus OpenCV (`python3-opencv`) for the camera parts. R
 | `garage_protocol.py` | Node frame format (same bytes as `shared/protocol/garage_protocol.h`), payload decoding, discovery beacon |
 | `node_link.py` | Receives node frames over Wi-Fi UDP, ACKs, drops duplicates, counts loss, tracks online/offline, broadcasts the discovery beacon |
 | `gateway.py` | The gateway app: node link, parking, Face Recognition with snapshots, MQTT and the door, each on its own thread |
-| `door.py` | Door state machine (Closed / Opening / Open / Closing / Stopped / Fault), slow servo ramp, hall confirmation, doorway interlock, auto-close; servo and hall drivers |
+| `door.py` | Door state machine (Closed / Opening / Open / Closing / Stopped / Fault), slow servo ramp, hall shut-tight report, optional camera doorway check, auto-close; servo and hall drivers |
 | `parking.py` | Bay occupancy from the ultrasonic (hysteresis) → parking events → `POST /api/parking` |
 | `vision.py` | Webcam thread + YuNet/SFace recognition + `VisitDecider` (3 of 5 frames, one decision per visit) + `DoorwayWatch` (movement or a face = doorway busy) |
 | `snapshots.py` | One JPEG per visit with the face box → `POST /api/snapshot` → Supabase Storage, returns a signed `imageUrl` |
@@ -106,7 +106,7 @@ Wiring ([pin-map.md](../docs/pin-map.md)): servo signal → GPIO18 (pin 12), ser
 How it behaves:
 - An enrolled face opens it (one decision per visit). The dashboard's Open/Close toggle and Stop send commands; each gets `received`, `accepted`, then `completed` (or `rejected` with a reason).
 - The servo moves over `DOOR_TRAVEL_S` (slow on purpose). Closed is only reported after the hall sensor confirms it; no confirmation within the movement timeout (6 s) = **Fault**, and motion commands are refused until the gateway restarts.
-- Opening is never blocked, also not by a stranger in front of the camera. Closes the gateway starts itself (auto-close, car parked) wait while someone is in the doorway, and a face appearing while it closes makes it open again. `DOOR_INTERLOCK=faces` (default) counts faces, `motion` also counts any movement (strictest), `off` disables it for bench tests. If the camera stalls, it does not close by itself.
+- People in front of the camera never stop the door (`DOOR_INTERLOCK=off`, the default): the camera watches the approach, not the swing of the flap. The door's safety is the slow ramp, the movement timeout, Stop on the dashboard and the hall sensor's shut-tight report. `DOOR_INTERLOCK=faces` (or `motion`) turns the old camera check back on: automatic closing then waits, and reverses, while a face (or any movement) is in view.
 - The dashboard's Close is the operator's decision: the camera does not hold it back (the camera watches the approach, not the swing of the flap). `DOOR_REMOTE_CAMERA_CHECK=1` applies the doorway check to it too. Stop always works.
 - The dashboard's Open holds the door for `DOOR_REMOTE_HOLD_S` (5 min), until Close, or until the bay ultrasonic sees a car park or leave (then it closes after `DOOR_CLOSE_AFTER_CAR_S`; `DOOR_HOLD_UNTIL_CAR=off` ignores the car, `always` also waits for a car after a face open). The page shows the countdown; Open again (or "ต่อเวลา 5 นาที") restarts it. Stop while open cancels the automatic close.
 - A face that is not recognised straight away is only reported as unknown after `VISION_UNKNOWN_AFTER_S` (3 s) of continuous unmatched presence, and any known match in that visit suppresses the unknown decision. If the same visit is recognised later, the door opens and the dashboard replaces the "unknown visitor" entry.
@@ -124,3 +124,20 @@ python -m pytest gateway-pi/tests
 ```
 
 After changing `shared/protocol/garage_protocol.h`, regenerate the vectors (command at the top of `shared/protocol/make_test_vectors.c`).
+
+## Start automatically at boot
+
+`smart-garage.service` runs `gateway.py` at boot and restarts it 5 s after any crash, so the system recovers by itself after a power cut or reboot (Robustness). Stop any `gateway.py` you started by hand first, then:
+
+```bash
+cd ~/Embedded-Project-Smart-Garage
+sudo cp gateway-pi/smart-garage.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now smart-garage
+```
+
+- Live log: `journalctl -u smart-garage -f` (Ctrl+C only stops watching)
+- Restart after `git pull` or a `.env` change: `sudo systemctl restart smart-garage`
+- Stop it to run `servo_test.py`, `ultrasonic.py` or `enroll.py`: `sudo systemctl stop smart-garage` (start again with `start`)
+- Turn off auto start: `sudo systemctl disable --now smart-garage`
+- Different user, folder or a venv: edit `User`, `WorkingDirectory` and `ExecStart` in the file, copy it again, `daemon-reload`.

@@ -86,13 +86,14 @@ def main() -> None:
     # Door first (it is started later, once the camera can watch the doorway).
     dcfg = DoorConfig.from_env(env)
 
-    # Closing interlock (DOOR_INTERLOCK) for automatic closes: "faces" (default) = a face in view stops closing;
-    # "motion" = any movement too (strictest); "off" = never (bench tests only).
-    interlock = env.get("DOOR_INTERLOCK", "faces").strip().lower()
+    # Camera doorway check (DOOR_INTERLOCK), off by default: the camera faces the approach, not the swing of
+    # the flap, so a person in view is no reason to stop the door. "faces" / "motion" turn the old check back
+    # on (a face, or any movement, in view holds back and reverses automatic closing).
+    interlock = env.get("DOOR_INTERLOCK", "off").strip().lower()
     if interlock not in ("faces", "motion", "off"):
-        raise SystemExit("DOOR_INTERLOCK must be faces, motion or off")
-    if interlock == "off":
-        log.warning("DOOR_INTERLOCK=off: the door closes even with someone in the doorway (bench tests only)")
+        raise SystemExit("DOOR_INTERLOCK must be off, faces or motion")
+    if interlock != "off":
+        log.info("DOOR_INTERLOCK=%s: automatic closing waits while the camera sees someone", interlock)
 
     def doorway_blocked(door_moving: bool) -> bool:
         if interlock == "off" or not vision:  # --no-camera: nothing to watch with

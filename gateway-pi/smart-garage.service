@@ -1,0 +1,22 @@
+# systemd service: starts gateway.py at boot and restarts it if it stops (power loss, crash, Wi-Fi drop).
+# Install on the Pi (README "Start automatically at boot"):
+#   sudo cp gateway-pi/smart-garage.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now smart-garage
+# Change User / paths below if the Pi's user or repo folder is different.
+[Unit]
+Description=Smart Garage gateway (door, camera, sensor node link, cloud)
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
+
+[Service]
+User=napatr
+WorkingDirectory=/home/napatr/Embedded-Project-Smart-Garage
+# If the gateway runs in a Python venv, use that venv's python here instead (output of `which python3`).
+ExecStart=/usr/bin/python3 gateway-pi/gateway.py
+Restart=always
+RestartSec=5
+# Print log lines straight away (journalctl -u smart-garage -f)
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

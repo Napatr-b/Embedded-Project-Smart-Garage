@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -29,7 +30,12 @@ def load_env(path: Path = DEFAULT_ENV) -> Dict[str, str]:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, value = line.split("=", 1)
-            values[key.strip()] = value.strip().strip('"').strip("'")
+            value = value.strip()
+            if value[:1] in ('"', "'"):  # quoted: keep everything inside the quotes, '#' included
+                value = value[1:].split(value[0], 1)[0]
+            else:  # unquoted: "15   # comment" -> "15" (a '#' right after a space starts a comment)
+                value = re.split(r"\s+#", value, maxsplit=1)[0].strip()
+            values[key.strip()] = value
     values.update({k: v for k, v in os.environ.items() if k in values or k.startswith(("API_", "PARKING_", "VISION_", "MQTT_", "DOOR_", "DISCORD_", "READINGS_", "LDR_", "ULTRASONIC_", "PI_US_"))})
     return values
 

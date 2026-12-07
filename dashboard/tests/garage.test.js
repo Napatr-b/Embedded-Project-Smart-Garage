@@ -321,7 +321,7 @@ test('Closed ต้องยืนยันด้วย hall sensor ส่วน
       commandedServoAngle: 0,
     }),
   );
-  assert.equal(closedNoHall.door, null);
+  assert.equal(closedNoHall.door, 'Closed'); // hall says not shut: still Closed, shown as "not shut tight"
   assert.equal(closedNoHall.commandedServoAngle, 0);
   const closedHall = parsePayload(
     'telemetry',
@@ -344,18 +344,13 @@ test('Closed ต้องยืนยันด้วย hall sensor ส่วน
   );
 });
 
-test('คำสั่งปิดเสร็จเมื่อ hall sensor ยืนยัน, คำสั่งเปิดเสร็จเมื่อถึง Open', () => {
-  const close = new CommandTracker();
-  close.start('close', 0, 'c1');
-  close.ack({ commandId: 'c1', status: 'accepted' });
-  assert.equal(
-    close.state({ door: 'Closed', doorClosed: false, commandId: 'c1' }),
-    null,
-  );
-  assert.equal(
-    close.state({ door: 'Closed', doorClosed: true, commandId: 'c1' }),
-    'completed',
-  );
+test('คำสั่งปิดเสร็จเมื่อถึง Closed (hall sensor แค่รายงานว่าปิดสนิทไหม), คำสั่งเปิดเสร็จเมื่อถึง Open', () => {
+  for (const doorClosed of [false, true, null]) {
+    const close = new CommandTracker();
+    close.start('close', 0, 'c1');
+    close.ack({ commandId: 'c1', status: 'accepted' });
+    assert.equal(close.state({ door: 'Closed', doorClosed, commandId: 'c1' }), 'completed');
+  }
   const open = new CommandTracker();
   open.start('open', 0, 'o1');
   open.ack({ commandId: 'o1', status: 'accepted' });

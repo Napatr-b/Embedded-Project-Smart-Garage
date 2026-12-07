@@ -17,16 +17,18 @@ export default function DoorControl({ data: d, door, ready, pending, message, re
   const left = door === 'Open' && d.autoCloseInS != null
     ? Math.max(0, d.autoCloseInS - (now - (receivedAt || now)) / 1000)
     : null;
-  const tone = door === 'Fault' ? 'danger' : ['Unknown', 'Stopped'].includes(door) ? 'warn' : 'good';
-  const sensor = door === 'Closed' && d.closedByAngle
-    ? 'ยืนยันจากมุม servo (ยังไม่ได้ต่อ hall sensor)'
-    : d.doorClosed === true ? 'เซนเซอร์ยืนยันว่าปิดสนิท'
-      : d.doorClosed === false ? 'เซนเซอร์พบว่าประตูยังไม่ปิด'
-        : door === 'Stopped' ? 'กดเปิดหรือปิดเพื่อทำงานต่อ'
-          : door === 'Fault' ? 'ตรวจที่ตัวเครื่อง แล้วรีสตาร์ท Gateway'
-            : door === 'Open' ? 'servo อยู่ที่มุมเปิด'
-              : ['Opening', 'Closing'].includes(door) ? 'ประตูกำลังเคลื่อนที่ช้า ๆ กดหยุดได้ทุกเมื่อ'
-                : 'รอข้อมูลจาก Gateway';
+  // The hall sensor only reports how well a closed door is shut; it never changes the door's state.
+  const notShut = door === 'Closed' && d.doorClosed === false;
+  const tone = door === 'Fault' ? 'danger' : notShut || ['Unknown', 'Stopped'].includes(door) ? 'warn' : 'good';
+  const sensor = door === 'Closed'
+    ? d.doorClosed === true ? 'Hall sensor ยืนยัน: ปิดสนิท'
+      : notShut ? '⚠ ปิดไม่สนิท: hall sensor ไม่เจอแม่เหล็ก ตรวจว่ามีอะไรขวางบานประตู'
+        : 'ยืนยันจากมุม servo (ไม่ได้ต่อ hall sensor)'
+    : door === 'Stopped' ? 'กดเปิดหรือปิดเพื่อทำงานต่อ'
+      : door === 'Fault' ? 'ตรวจที่ตัวเครื่อง แล้วรีสตาร์ท Gateway'
+        : door === 'Open' ? 'servo อยู่ที่มุมเปิด'
+          : ['Opening', 'Closing'].includes(door) ? 'ประตูกำลังเคลื่อนที่ช้า ๆ กดหยุดได้ทุกเมื่อ'
+            : 'รอข้อมูลจาก Gateway';
   const status = pending
     ? `กำลัง${ACTION_LABELS[pending.action] || pending.action}… ${pending.accepted ? 'Gateway รับคำสั่งแล้ว' : pending.received ? 'Gateway ได้รับคำสั่งแล้ว' : 'รอ Gateway ตอบ'}`
     : message || 'พร้อมรับคำสั่ง';
@@ -35,7 +37,7 @@ export default function DoorControl({ data: d, door, ready, pending, message, re
     <article id="door" className="card control-card">
       <div className="card-heading">
         <div><span className="eyebrow">ประตูโรงจอดรถ</span><h2>ควบคุมประตู</h2></div>
-        <Badge tone={tone}>{DOORS[door]}</Badge>
+        <Badge tone={tone}>{notShut ? 'ปิดไม่สนิท' : DOORS[door]}</Badge>
       </div>
       <div className="door-status-board">
         <div className={`status-orb ${door === 'Fault' ? 'fault' : open ? 'open' : ''}`}>

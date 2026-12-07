@@ -88,13 +88,10 @@ export function parsePayload(kind, raw, expectedDeviceId) {
     // The hall sensor only confirms "closed". Without it (or explicit position
     // feedback) a reported Closed is not trusted. Open is shown as reported:
     // it means the servo reached its open angle.
-    // Exception: no hall sensor wired (doorClosed null) -> keep Closed but mark it as "by servo angle only",
-    // so the page can say "closed (not confirmed)" instead of "unknown". doorClosed false still means the
-    // sensor contradicts the gateway: that stays unknown.
-    if (p.door === 'Closed' && !closedConfirmed(p)) {
-      if (p.doorClosed == null) p.closedByAngle = true;
-      else p.door = null;
-    }
+    // The hall sensor only reports whether the flap is shut tight; Closed comes from the servo angle.
+    // So keep Closed either way and mark it: closedByAngle = not confirmed by the hall sensor
+    // (doorClosed null = no sensor wired, false = the sensor sees no magnet: "not shut tight").
+    if (p.door === 'Closed' && !closedConfirmed(p)) p.closedByAngle = true;
     if (p.door !== undefined && p.door !== null && !DOORS.includes(p.door))
       throw new Error('สถานะประตูไม่ถูกต้อง');
     for (const [k, min, max] of [
@@ -263,7 +260,7 @@ export class CommandTracker {
       c &&
       p.commandId === c.commandId &&
       ((c.action === 'open' && p.door === 'Open') ||
-        (c.action === 'close' && p.door === 'Closed' && (closedConfirmed(p) || p.closedByAngle)) ||
+        (c.action === 'close' && p.door === 'Closed') ||
         (c.action === 'stop' && ['Stopped', 'Closed', 'Open'].includes(p.door)))
     )
       this.pending.stateConfirmed = true;
