@@ -175,3 +175,11 @@ def test_terminal_shows_the_reading(caplog):
     with caplog.at_level(logging.INFO, logger="parking"):
         svc.on_distance(1, 123)
     assert "bay: 12.3 cm -> car (<= 15 cm) | state UNKNOWN, changing: 1/3 readings" in caplog.text
+
+
+def test_env_values_may_have_comments(tmp_path):
+    from cloud_api import load_env
+    p = tmp_path / ".env"
+    p.write_text('PARKING_OCCUPIED_CM=15    # car at or closer\nT="ab#c # d"\nU=x#y\n')
+    env = load_env(p)
+    assert (env["PARKING_OCCUPIED_CM"], env["T"], env["U"]) == ("15", "ab#c # d", "x#y")
