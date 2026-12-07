@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { validChanges } from './services/occupancy.js';
 
 // Latest parking state from the backend (Supabase via GET /api/parking).
-// Polled every 5 s so the card works even when MQTT is not connected.
+// Polled every 5 s so the card works even when MQTT is not connected. ?hours=24 adds the bay's changes
+// in the last 24 h (data.history) for the occupancy timeline.
 const STATES = ['OCCUPIED', 'VACANT', 'UNKNOWN'];
 
 export function validParking(result) {
@@ -24,7 +26,7 @@ export function useParking(enabled = true) {
       if (loading) return;
       loading = true;
       try {
-        const response = await fetch('/api/parking', {
+        const response = await fetch('/api/parking?hours=24', {
           cache: 'no-store',
           signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(4500)]),
         });
@@ -33,7 +35,7 @@ export function useParking(enabled = true) {
         if (!validParking(result))
           throw new Error('Invalid parking API response');
         if (!lifetime.signal.aborted)
-          setParking({ data: result, failed: false });
+          setParking({ data: { ...result, history: validChanges(result) }, failed: false });
       } catch {
         if (!lifetime.signal.aborted)
           setParking((p) => ({ ...p, failed: true }));

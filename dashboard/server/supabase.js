@@ -66,5 +66,14 @@ export function eventStore(env) {
       });
       return row;
     },
+    // Changes since `since` (oldest first) and the last change before it (the state at the window start).
+    async recent(gatewayId, since) {
+      const base = { select: 'state_to,occurred_at', gateway_id: `eq.${gatewayId}`, event_type: 'eq.OCCUPANCY_CHANGED' };
+      const [rows, [before]] = await Promise.all([
+        request({ ...base, occurred_at: `gte.${since}`, order: 'occurred_at.asc,ingested_at.asc', limit: '500' }),
+        request({ ...base, occurred_at: `lt.${since}`, order: 'occurred_at.desc,ingested_at.desc', limit: '1' }),
+      ]);
+      return { rows, before };
+    },
   };
 }

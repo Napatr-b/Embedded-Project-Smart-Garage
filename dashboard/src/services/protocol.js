@@ -107,6 +107,8 @@ export function parsePayload(kind, raw, expectedDeviceId) {
       ['tvocPpb', 0, 1e7],
       ['eco2Ppm', 0, 1e7],
       ['autoCloseInS', 0, 86400],
+      ['occupiedBelowCm', 0, 1000],
+      ['vacantAboveCm', 0, 1000],
     ])
       if (!number(p[k], min, max)) throw new Error(`ค่า ${k} ไม่ถูกต้อง`);
     // Enrolled people's names (from the gateway's faces folder), for the enrollment card.
@@ -160,6 +162,8 @@ export function parsePayload(kind, raw, expectedDeviceId) {
         'waitingForCar',
         'closedByAngle',
         'ldrDarkIsHigh',
+        'occupiedBelowCm',
+        'vacantAboveCm',
       ].map((k) => [k, p[k] ?? null]),
     );
   }

@@ -1211,3 +1211,27 @@ main {
 .range-tabs button.on { background: #fff; color: #1f3b2b; font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
 .legend { flex-wrap: wrap; row-gap: 6px; }
 .range-tabs button { white-space: nowrap; }
+
+/* Bay card: distance gauge + 24 h occupancy strip */
+.parking-since { display: block; margin-top: 4px; color: #8a6b4e; font-size: 12px; }
+.bay-gauge, .bay-timeline { margin-top: 16px; }
+.bay-gauge-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: #8a7462; }
+.bay-gauge-head strong { color: #543d2e; font-size: 13px; font-variant-numeric: tabular-nums; }
+.bay-track, .bay-strip { position: relative; height: 12px; margin-top: 7px; border-radius: 99px; background: #f1e6d8; overflow: hidden; }
+.bay-track .zone, .bay-strip i { position: absolute; top: 0; bottom: 0; }
+.bay-track .zone.car { background: #f4c98d; }
+.bay-track .zone.unsure { background: #ece3d6; }
+.bay-track .zone.free { background: #bfe3c8; }
+.bay-marker { position: absolute; top: -3px; width: 4px; height: 18px; margin-left: -2px; border-radius: 2px; background: #543d2e; transition: left .4s; }
+.bay-track { overflow: visible; }
+.bay-strip i.occupied { background: #e0a050; }
+.bay-strip i.vacant { background: #bfe3c8; }
+.bay-strip i.unknown { background: #e7e1d8; }
+.bay-scale { display: flex; justify-content: space-between; margin-top: 5px; font-size: 10px; color: #a8927e; }
+.bay-scale.marks { position: relative; height: 14px; display: block; }
+.bay-scale.marks span { position: absolute; transform: translateX(-50%); }
+.bay-scale.marks span:first-child { transform: none; }
+.bay-scale.marks span:last-child { transform: none; }
+.bay-legend { display: flex; gap: 12px; margin-top: 4px; font-size: 10px; color: #8a7462; }
+.bay-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; vertical-align: middle; }
+.bay-legend i.car { background: #f4c98d; } .bay-legend i.unsure { background: #ece3d6; } .bay-legend i.free { background: #bfe3c8; }
