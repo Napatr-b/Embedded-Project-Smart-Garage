@@ -124,3 +124,20 @@ python -m pytest gateway-pi/tests
 ```
 
 After changing `shared/protocol/garage_protocol.h`, regenerate the vectors (command at the top of `shared/protocol/make_test_vectors.c`).
+
+## Start automatically at boot
+
+`smart-garage.service` runs `gateway.py` at boot and restarts it 5 s after any crash, so the system recovers by itself after a power cut or reboot (Robustness). Stop any `gateway.py` you started by hand first, then:
+
+```bash
+cd ~/Embedded-Project-Smart-Garage
+sudo cp gateway-pi/smart-garage.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now smart-garage
+```
+
+- Live log: `journalctl -u smart-garage -f` (Ctrl+C only stops watching)
+- Restart after `git pull` or a `.env` change: `sudo systemctl restart smart-garage`
+- Stop it to run `servo_test.py`, `ultrasonic.py` or `enroll.py`: `sudo systemctl stop smart-garage` (start again with `start`)
+- Turn off auto start: `sudo systemctl disable --now smart-garage`
+- Different user, folder or a venv: edit `User`, `WorkingDirectory` and `ExecStart` in the file, copy it again, `daemon-reload`.
