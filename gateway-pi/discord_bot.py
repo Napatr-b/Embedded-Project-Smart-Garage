@@ -135,7 +135,12 @@ class DiscordBotService:
             log.warning("Unauthorized reaction: user=%s", user.id)
             return
         if str(reaction.emoji) == DECLINE:
-            await reaction.message.channel.send(f"{user.mention} ❌ ปิดประตู", delete_after=8)
+            status, reason = self.on_door_action("close")
+            if status in ("accepted", "completed"):
+                text = f"{user.mention} ❌ ส่งคำสั่งปิดประตูแล้ว"
+            else:
+                text = f"{user.mention} ⚠️ ปิดประตูไม่ได้: {reason or status}"
+            await reaction.message.channel.send(text, delete_after=10)
             return
 
         status, reason = self.on_door_action("open")
