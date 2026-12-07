@@ -4,12 +4,10 @@ States: Unknown, Closed, Opening, Open, Closing, Stopped, Fault (docs/integratio
 
 Safety rules (rubric 4.3, design review issue 1):
 - The servo moves slowly: the angle is ramped over DOOR_TRAVEL_S, never jumped.
-- Automatic closing (timer, car parked) never starts while the doorway is blocked (movement or a face in the
-  camera view), and an automatic close that sees a face appear opens again, like a real garage door. (While
-  the door moves, its own movement may be in the picture, so then only faces count.) A stalled camera counts
-  as blocked. A close pressed on the dashboard is the operator's decision and is not held back by the camera
-  (the camera watches the approach, not the swing of the flap); DOOR_REMOTE_CAMERA_CHECK=1 applies the camera
-  check to it too. Stop is always available.
+- Camera doorway check, off by default (DOOR_INTERLOCK=off in gateway.py: doorway_blocked always False):
+  the camera watches the approach, not the swing of the flap. Turned on (faces / motion), automatic closing
+  waits while someone is in view and reverses if a face appears; DOOR_REMOTE_CAMERA_CHECK=1 applies it to
+  the dashboard's Close too. Stop is always available.
 - Opening is never held back by the camera: a stranger in view does not stop the owner opening remotely.
 - The hall sensor only REPORTS: Closed means the servo reached the closed angle; the hall sensor then says
   whether the flap is really shut tight (magnet at the sensor). It never moves, stops or faults the door.
