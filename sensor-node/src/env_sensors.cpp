@@ -6,34 +6,37 @@
 
 static DHT dht(PIN_DHT, DHT_TYPE);
 
-/* Garage light: the RGB LED shines white (all three colours) when it is dark. */
-static void light(bool on) {
-  digitalWrite(PIN_LED_R, on ? HIGH : LOW);
-  digitalWrite(PIN_LED_G, on ? HIGH : LOW);
-  digitalWrite(PIN_LED_B, on ? HIGH : LOW);
+void env_set_rgb(bool r, bool g, bool b) {
+  digitalWrite(PIN_LED_R, r ? HIGH : LOW);
+  digitalWrite(PIN_LED_G, g ? HIGH : LOW);
+  digitalWrite(PIN_LED_B, b ? HIGH : LOW);
 }
+
+/* Garage light: the RGB LED shines white (all three colours) when it is dark. */
+void env_set_light(bool on) { env_set_rgb(on, on, on); }
 
 void env_begin() {
   pinMode(PIN_LED_R, OUTPUT);
   pinMode(PIN_LED_G, OUTPUT);
   pinMode(PIN_LED_B, OUTPUT);
-  light(false);
+  env_set_light(false);
   dht.begin();
 }
 
-gp_readings_t env_read() {
-  gp_readings_t r = {};
+uint16_t env_ldr_raw() { return (uint16_t)analogRead(PIN_LDR); }
+
+bool env_is_dark(uint16_t raw, bool was_dark) {
+  /* Two thresholds instead of one: to turn ON the reading must pass threshold + H, to turn OFF it must
+   * come back past threshold - H. Direction depends on wiring: see LDR_DARK_IS_HIGH in config.h. */
+  int t = LDR_DARK_THRESHOLD;
+  int h = was_dark ? -LDR_HYSTERESIS : LDR_HYSTERESIS;
+  return LDR_DARK_IS_HIGH ? (int)raw > t + h : (int)raw < t - h;
+}
+
+void env_read_dht(gp_readings_t *r) {
   float t = dht.readTemperature();
   float h = dht.readHumidity();
-  if (!isnan(t)) r.temp_c_x100   = (int16_t)(t * 100);
-  if (!isnan(h)) r.humidity_x100 = (uint16_t)(h * 100);
-
-  r.ldr_raw = analogRead(PIN_LDR);
-
+  if (!isnan(t)) r->temp_c_x100   = (int16_t)(t * 100);
+  if (!isnan(h)) r->humidity_x100 = (uint16_t)(h * 100);
   /* TODO: ENS160 over I2C (eco2_ppm, tvoc_ppb, aqi). Left 0 = "no reading". */
-
-  /* Direction depends on how the LDR is wired: see LDR_DARK_IS_HIGH in config.h */
-  r.led_on = LDR_DARK_IS_HIGH ? r.ldr_raw > LDR_DARK_THRESHOLD : r.ldr_raw < LDR_DARK_THRESHOLD;
-  light(r.led_on);
-  return r;
 }

@@ -19,8 +19,19 @@
                                        Set 0 if those sensors are unplugged, so the gateway
                                        doesn't log zeros as real readings. */
 
+/* Timing. The hardware timer ISR fires every SAMPLE_TICK_MS; the other periods must be multiples of it. */
+#define SAMPLE_TICK_MS       1000
 #define ULTRASONIC_PERIOD_MS 1000
 #define ENV_PERIOD_MS        5000
+#define LIGHT_PERIOD_MS      200    /* light_task checks the LDR this often (fast reaction to darkness) */
+#define BUTTON_DEBOUNCE_MS   200    /* BOOT button: ignore bounces within this time */
+#define HEALTH_LOG_MS        30000  /* print free stack / queue / heap this often */
+
+/* FreeRTOS (main.cpp). Stack sizes in bytes; check the "[rtos] free stack" line and keep a margin. */
+#define TX_QUEUE_LEN         8      /* messages buffered while the link is retrying or Wi-Fi is down */
+#define LINK_STACK           6144   /* Wi-Fi UDP + printf of floats */
+#define SENSOR_STACK         4096
+#define LIGHT_STACK          3072
 
 #define DHT_TYPE             DHT11  /* blue sensor = DHT11, white = DHT22 */
 
@@ -29,3 +40,4 @@
  * the number go UP (many AO modules do this), 0 if it goes DOWN (bare LDR from 3V3 to D34 + 10k to GND). */
 #define LDR_DARK_THRESHOLD   1500
 #define LDR_DARK_IS_HIGH     0
+#define LDR_HYSTERESIS       100    /* light turns on past threshold+100, off again past threshold-100 */

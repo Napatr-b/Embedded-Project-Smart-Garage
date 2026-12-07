@@ -19,6 +19,7 @@
 #define PIN_LED_B     17
 #define PIN_US_TRIG   6    /* HC-SR04 TRIG (3.3 V is enough) */
 #define PIN_US_ECHO   11    /* HC-SR04 ECHO is 5 V: use a divider (1k top / 2k bottom) */
+#define PIN_BUTTON    0    /* onboard BOOT button (input after boot): interrupt = "send a reading now" */
 
 #else
 /* ESP32 DOIT DevKit V1. GPIO34-39 are input-only (good for the LDR on ADC1). */
@@ -32,4 +33,5 @@
 #define PIN_LED_B     33
 #define PIN_US_TRIG   26
 #define PIN_US_ECHO   27
+#define PIN_BUTTON    0    /* onboard BOOT button */
 #endif
