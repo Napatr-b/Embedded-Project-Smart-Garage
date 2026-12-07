@@ -13,7 +13,7 @@ import threading
 import uuid
 from typing import Callable, Dict, Optional, Tuple
 
-from discord_alerts import DiscordConfig, build_embed
+from discord_alerts import UNKNOWN_EVENT, DiscordConfig, _float_env, build_embed
 
 log = logging.getLogger("discord_bot")
 APPROVE, DECLINE = "✅", "❌"
@@ -23,12 +23,16 @@ DoorAction = Callable[[str], Tuple[str, Optional[str]]]
 class DiscordBotService:
     """Runs a Discord Bot in its own thread and turns reactions into door requests."""
 
-    def __init__(self, config: DiscordConfig, channel_id: str, on_door_action: DoorAction) -> None:
+    def __init__(self, config: DiscordConfig, channel_id: str, on_door_action: DoorAction,
+                 alert_delay_s: float = 3.0) -> None:
         self.config = config
         self.channel_id = int(channel_id)
         self.on_door_action = on_door_action
+        self.alert_delay_s = max(0.0, alert_delay_s)
         self._queue: queue.Queue[Tuple[Dict[str, object], str]] = queue.Queue()
         self._alerts: Dict[int, str] = {}
+        self._cancelled: set[str] = set()
+        self._cancel_lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._bot = None
         self._sender_task = None
@@ -69,8 +73,21 @@ class DiscordBotService:
             self._thread.join(timeout=5)
 
     def enqueue_alert(self, meta: Dict[str, object], image_url: str) -> None:
-        if self.config.bot_enabled:
+        # The Bot uses the same upload listener as the webhook sender.  Filter
+        # here too, otherwise recognized snapshots become "unknown" embeds.
+        event_id = str(meta.get("event_id", ""))
+        if (self.config.bot_enabled and meta.get("event_type") == UNKNOWN_EVENT
+                and not meta.get("face_name") and event_id):
+            with self._cancel_lock:
+                if event_id in self._cancelled:
+                    return
             self._queue.put((meta, image_url))
+
+    def cancel_event(self, event_id: str) -> None:
+        """Prevent a queued unknown alert when the same visit is recognized later."""
+        if event_id:
+            with self._cancel_lock:
+                self._cancelled.add(event_id)
 
     async def _sender_loop(self) -> None:
         import discord
@@ -78,6 +95,14 @@ class DiscordBotService:
         while not self._bot.is_closed():
             try:
                 meta, image_url = await asyncio.to_thread(self._queue.get)
+                # Give late recognition time to cancel a provisional UNKNOWN.
+                await asyncio.sleep(self.alert_delay_s)
+                event_id = str(meta.get("event_id", ""))
+                with self._cancel_lock:
+                    cancelled = event_id in self._cancelled
+                    self._cancelled.discard(event_id)
+                if cancelled:
+                    continue
                 channel = self._bot.get_channel(self.channel_id)
                 if channel is None:
                     log.error("Discord channel %s was not found", self.channel_id)
@@ -130,4 +155,7 @@ def from_env(config: DiscordConfig, env: Dict[str, str], on_door_action: DoorAct
     except ValueError:
         log.error("DISCORD_CHANNEL_ID must be a numeric Discord channel ID")
         return None
-    return DiscordBotService(config, channel_id, on_door_action)
+    return DiscordBotService(
+        config, channel_id, on_door_action,
+        alert_delay_s=_float_env(env, "DISCORD_ALERT_DELAY_S", 3.0),
+    )

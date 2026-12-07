@@ -246,6 +246,7 @@ def main() -> None:
         snapshots = SnapshotService(api).start()
         stoppers.append(snapshots.stop)
         discord_alerts = discord_from_env(env)
+        discord_bot = None
         if discord_alerts:
             from discord_bot import from_env as discord_bot_from_env
 
@@ -296,6 +297,8 @@ def main() -> None:
                 replaced[str(meta["event_id"])] = last_unknown["event_id"]
                 if discord_alerts:
                     discord_alerts.cancel_event(last_unknown["event_id"])
+                if discord_bot:
+                    discord_bot.cancel_event(last_unknown["event_id"])
                 if len(replaced) > 50:
                     replaced.pop(next(iter(replaced)))
             face_event(meta)  # show the visitor on the dashboard now; the photo follows after upload
