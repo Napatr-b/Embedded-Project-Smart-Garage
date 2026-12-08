@@ -12,6 +12,9 @@ After=network-online.target time-sync.target
 User=napatr
 WorkingDirectory=/home/napatr/Embedded-Project-Smart-Garage
 # If the gateway runs in a Python venv, use that venv's python here instead (output of `which python3`).
+# Wait a bit after boot so Wi-Fi, the webcam and the servo's supply are settled before the door homes.
+# Change the number of seconds here (keep it under 60).
+ExecStartPre=/bin/sleep 15
 ExecStart=/usr/bin/python3 gateway-pi/gateway.py
 Restart=always
 RestartSec=5
