@@ -1,42 +1,28 @@
-# Pin map (PROVISIONAL)
+# Pin map
 
-Map everything on paper before wiring. Update `sensor-node/include/pins.h` (and the Pi gateway config) to match.
+Matches `sensor-node/include/pins.h` and `gateway-pi/.env`. Every board and supply shares one GND.
 
-## Gateway: Raspberry Pi 5 (40-pin header, BCM numbering, 3.3 V logic)
+## Gateway: Raspberry Pi 5 (BCM numbering, 3.3 V logic)
 
 | Function | GPIO (pin) | Notes |
 |---|---|---|
-| Servo PWM | GPIO18 (pin 12) | Hardware PWM; enable the PWM overlay in `/boot/firmware/config.txt`. Servo mounted at the top of the door frame, powered from its own 5 V supply, GND shared with the Pi |
-| Hall effect sensor (door closed) | GPIO17 (pin 11) | Magnet on the door. Many hall sensors (e.g. A3144) need ≥4.5 V supply: power at 5 V but pull the open-collector output up to **3.3 V** only (internal pull-up), never to 5 V. Check the module's onboard pull-up before wiring |
+| Door servo signal | GPIO18 (pin 12) | Hardware PWM: `dtoverlay=pwm,pin=18,func=2` in `/boot/firmware/config.txt`. Servo power from its **own 5 V supply** (the Pi's 5 V pin resets the Pi when the servo stalls); supply GND joined to a Pi GND |
+| Hall sensor (door shut tight) | GPIO17 (pin 11) | Magnet on the flap. Output pulled up to 3.3 V by the Pi, never to 5 V. `DOOR_HALL_ACTIVE=low` (most modules) or `high` |
+| HC-SR04 TRIG (bay sensor) | GPIO23 (pin 16) | VCC → pin 2 (5 V), GND → pin 6. `ULTRASONIC_SOURCE=pi` |
+| HC-SR04 ECHO | GPIO24 (pin 18) | ECHO is 5 V: 1k from ECHO to GPIO24, 2k from GPIO24 to GND |
 | Hardware Stop button (optional) | GPIO22 (pin 15) | Internal pull-up |
-| HC-SR04 TRIG (bay sensor, `ULTRASONIC_SOURCE=pi`) | GPIO23 (pin 16) | VCC → pin 2 (5V), GND → pin 6 |
-| HC-SR04 ECHO | GPIO24 (pin 18) | ECHO is 5 V: 10k from ECHO to GPIO24, 20k (two 10k) from GPIO24 to GND |
-| Webcam | USB 3 port | 720p |
+| Webcam | USB 3 port | 1280x720 MJPG |
 
-Use `gpiozero` (lgpio backend). `RPi.GPIO` and `pigpio` do not work on the Pi 5. Provisional until wired.
+Use `gpiozero` / `lgpio`: `RPi.GPIO` and `pigpio` do not work on the Pi 5.
 
-## Sensor Node: YD ESP32-S3 N16R8 (current board)
+## Sensor node: YD ESP32-S3 N16R8
 
-PlatformIO env `esp32s3` (default). Upload and serial monitor on the port labelled USB. Do not use GPIO 0/3/45/46 (strapping), 19/20 (USB), 26-37 (flash + PSRAM), 43/44 (serial console).
+Upload and serial monitor on the port labelled USB. Avoid GPIO 3/45/46 (strapping), 19/20 (USB),
+26-37 (flash + PSRAM), 43/44 (serial console). Analog inputs only on ADC1 (GPIO1-10): ADC2 stops working with Wi-Fi on.
 
 | Function | GPIO | Notes |
 |---|---|---|
-| DHT11 data (blue module) | 4 | VCC 3V3; 3-pin module has its pull-up (bare sensor: 10k to 3V3) |
-| LDR module AO (or bare LDR divider) | 5 | ADC1. VCC 3V3. Bare LDR: 3V3 → LDR → GPIO5 → 10k → GND |
+| DHT11 data (blue module) | 4 | VCC 3V3; the 3-pin module has its pull-up |
+| LDR module AO | 5 | ADC1, VCC 3V3. Covering it raises the reading on our module (`LDR_DARK_IS_HIGH 1`) |
 | HW-479 RGB LED R / G / B | 15 / 16 / 17 | Common cathode, resistors on the module, "-" to GND. White = garage light |
-| Ultrasonic (HC-SR04) TRIG / ECHO | 6 / 7 | Not used now: the board's 5V pin gives ~1.8 V (IN-OUT pad open), so the HC-SR04 is on the Pi |
-| ENS160 SDA / SCL | 8 / 9 | I2C, not wired yet |
-
-## Previous sensor node: ESP32 DOIT DevKit V1 (broken)
-
-PlatformIO env `esp32doit`.
-
-| Function | GPIO | Notes |
-|---|---|---|
-| DHT11 data (blue module) | 4 | VCC 3V3; 3-pin module has its pull-up (bare sensor: 10k to 3V3) |
-| LDR module AO (or bare LDR divider) | 34 | ADC1, input-only. VCC 3V3. Bare LDR: 3V3 → LDR → GPIO34 → 10k → GND |
-| ENS160 SDA / SCL | 21 / 22 | I2C |
-| HW-479 RGB LED R / G / B | 25 / 32 / 33 | Common cathode, resistors on the module, "-" to GND. White = garage light |
-| Ultrasonic (HC-SR04) TRIG / ECHO | 26 / 27 | Car in the bay or not. ECHO is 5 V: divider 1k (ECHO→GPIO27) + 2k (GPIO27→GND). VCC from VIN (5 V) |
-
-The servo supply always shares GND with the Pi.
+| BOOT button | 0 | Onboard. Interrupt: send a reading now (E2) |

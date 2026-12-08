@@ -152,7 +152,7 @@ Event QoS 0 รอบนี้ยังไม่ทำ durable dedup/eventId ฝ
 
 หน้า MQTT ใช้ข้อมูลในรอบปัจจุบัน ส่วนโหมด Demo ใช้ข้อมูลตัวอย่างในหน่วยความจำ หน้าแรกอ่านสถานะจอดรถจาก Backend
 
-Gateway ส่งสถานะจอดรถทาง HTTPS ไปที่ Backend ซึ่งบันทึกลง Supabase ตาม [คู่มือ](parking-mvp.md) ตารางค่าจากเซนเซอร์และคำสั่งประตูเตรียมไว้ใน SQL migration ส่วน LINE Messaging API ยังอยู่ในแผน
+Gateway ส่งสถานะจอดรถทาง HTTPS ไปที่ Backend ซึ่งบันทึกลง Supabase ตาม [Cloud setup](../README.md#cloud-setup) ตารางค่าจากเซนเซอร์และคำสั่งประตูเตรียมไว้ใน SQL migration ส่วน LINE Messaging API ยังอยู่ในแผน
 
 `VITE_*` ทุกค่าถูกส่งไป browser ไม่ใช่ที่เก็บ secret ห้ามใส่ LINE token / Supabase secret key / MQTT password ถาวรใน frontend `.env` ไม่ช่วยซ่อน VITE_ เว็บยังรอระบบ login/short-lived WSS authentication หรือ backend proxy ที่ตรวจสิทธิ์ ก่อนใช้จริง
 

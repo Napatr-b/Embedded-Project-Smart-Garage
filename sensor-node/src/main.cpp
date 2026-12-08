@@ -1,17 +1,17 @@
 /*
- * Smart Garage: Sensor Node firmware (ESP32-S3 or ESP32 DOIT, Arduino; pins per board in include/pins.h)
+ * Smart Garage: Sensor Node firmware (YD ESP32-S3, Arduino + FreeRTOS; pins in include/pins.h)
  *
  * Each feature lives in its own file:
  *   link.cpp         Wi-Fi UDP link to the gateway: framing, ACK/retry (E4)
- *   ultrasonic.cpp   HC-SR04 distance (off on this board: the HC-SR04 is on the Pi)
- *   env_sensors.cpp  DHT11, LDR, ENS160 (stub), RGB LED lighting
+ *   env_sensors.cpp  DHT11, LDR, RGB LED lighting
+ * (The HC-SR04 for the parking bay is wired to the Raspberry Pi, not to this board.)
  * This file runs them as 3 FreeRTOS tasks plus 2 interrupts. Feature switches are in include/config.h.
  *
  *   ISR  timer_isr   hardware timer, every SAMPLE_TICK_MS ---notify---+
  *   ISR  button_isr  BOOT button pressed  ----------------notify---+  |
  *                                                                  v  v
  *   [light_task] prio 3, core 1  reads LDR every 200 ms,     ->  [sensor_task] prio 1, core 1
- *                drives the LED, tells sensor_task when            reads DHT (+ ultrasonic),
+ *                drives the LED, tells sensor_task when            reads the DHT11,
  *                dark/light changes                                puts a message in tx_queue
  *                                                                          |
  *                                                    tx_queue (8 messages) v
@@ -26,21 +26,19 @@
  * Why ISRs: an ISR must be tiny (no Serial, no Wi-Fi, no delay). Ours only set a notification bit
  * (xTaskNotifyFromISR) and the task does the real work. That's the "deferred interrupt" pattern.
  */
-#ifndef ULTRASONIC_TEST  /* env "ultrasonic_test" builds src/ultrasonic_test.cpp instead */
 #include <Arduino.h>
 #include "config.h"
 #include "garage_protocol.h"
 #include "link.h"
 #include "pins.h"
-#include "ultrasonic.h"
 #include "env_sensors.h"
 
-static_assert(ENV_PERIOD_MS % SAMPLE_TICK_MS == 0 && ULTRASONIC_PERIOD_MS % SAMPLE_TICK_MS == 0,
-              "ENV_PERIOD_MS and ULTRASONIC_PERIOD_MS must be multiples of SAMPLE_TICK_MS");
+static_assert(ENV_PERIOD_MS % SAMPLE_TICK_MS == 0, "ENV_PERIOD_MS must be a multiple of SAMPLE_TICK_MS");
 
 /* ---------- shared between tasks ---------- */
 
-/* One message waiting to be sent: type + payload big enough for any of our payloads. */
+/* One message waiting to be sent: type + payload big enough for any of our payloads
+ * (gp_ultrasonic_t is only used by FEATURE_LINK_TEST's fake frames). */
 struct TxMsg {
   uint8_t type;
   uint8_t len;
@@ -141,14 +139,6 @@ static void sensor_task(void *) {
     }
 #endif
 
-#if FEATURE_ULTRASONIC
-    if ((events & EVT_TICK) && ticks % (ULTRASONIC_PERIOD_MS / SAMPLE_TICK_MS) == 0) {
-      TxMsg m = {GP_MSG_ULTRASONIC, sizeof(gp_ultrasonic_t), {}};
-      m.p.ultrasonic = ultrasonic_read();
-      enqueue(m);
-    }
-#endif
-
 #if FEATURE_LINK_TEST
     /* Fake ULTRASONIC frame every tick: distance = 1000 + (seq % 1000), easy to spot in the gateway log. */
     if (events & EVT_TICK) {
@@ -244,9 +234,6 @@ static void link_task(void *) {
 void setup() {
   Serial.begin(115200);
   link_begin();
-#if FEATURE_ULTRASONIC
-  ultrasonic_begin();
-#endif
   env_begin();   /* LED pins are always set up: light_task drives them */
 
   tx_queue = xQueueCreate(TX_QUEUE_LEN, sizeof(TxMsg));
@@ -261,11 +248,10 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(PIN_BUTTON), button_isr, FALLING);
   start_sample_timer();
 
-  Serial.printf("\n[node] sensor node %d started: 3 tasks + 2 ISRs (link_test=%d ultrasonic=%d env=%d)\n",
-                NODE_ID, FEATURE_LINK_TEST, FEATURE_ULTRASONIC, FEATURE_ENV);
+  Serial.printf("\n[node] sensor node %d started: 3 tasks + 2 ISRs (link_test=%d env=%d)\n", NODE_ID,
+                FEATURE_LINK_TEST, FEATURE_ENV);
   Serial.println("[node] press BOOT to send a reading now");
 }
 
 /* Everything runs in the tasks above, so the Arduino loop task deletes itself and frees its stack. */
 void loop() { vTaskDelete(nullptr); }
-#endif

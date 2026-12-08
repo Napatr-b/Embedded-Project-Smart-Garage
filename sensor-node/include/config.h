@@ -13,15 +13,12 @@
 /* Features: 1 = read and send, 0 = skip */
 #define FEATURE_LINK_TEST    0      /* 1 = send a fake test pattern every second, no sensors needed.
                                        Use it to test the link alone. Set back to 0 for real data. */
-#define FEATURE_ULTRASONIC   0      /* HC-SR04 -> GP_MSG_ULTRASONIC. 0 = the HC-SR04 is wired to the Pi
-                                       instead (ULTRASONIC_SOURCE=pi): this board's 5V pin can't power it */
-#define FEATURE_ENV          1      /* DHT11 + LDR + RGB LED (+ ENS160 later) -> GP_MSG_READINGS.
+#define FEATURE_ENV          1      /* DHT11 + LDR -> GP_MSG_READINGS (the HC-SR04 is on the Pi).
                                        Set 0 if those sensors are unplugged, so the gateway
                                        doesn't log zeros as real readings. */
 
-/* Timing. The hardware timer ISR fires every SAMPLE_TICK_MS; the other periods must be multiples of it. */
+/* Timing. The hardware timer ISR fires every SAMPLE_TICK_MS; ENV_PERIOD_MS must be a multiple of it. */
 #define SAMPLE_TICK_MS       1000
-#define ULTRASONIC_PERIOD_MS 1000
 #define ENV_PERIOD_MS        5000
 #define LIGHT_PERIOD_MS      200    /* light_task checks the LDR this often (fast reaction to darkness) */
 #define BUTTON_DEBOUNCE_MS   200    /* BOOT button: ignore bounces within this time */
@@ -37,7 +34,7 @@
 
 /* LDR: raw ADC 0-4095. Calibrate on the model: read "ldr=" in the serial monitor with the light on and
  * with the LDR covered, then set the threshold halfway between. LDR_DARK_IS_HIGH: 1 if covering it makes
- * the number go UP (many AO modules do this), 0 if it goes DOWN (bare LDR from 3V3 to D34 + 10k to GND). */
+ * the number go UP (many AO modules do this), 0 if it goes DOWN (bare LDR from 3V3 to the pin + 10k to GND). */
 #define LDR_DARK_THRESHOLD   1500
-#define LDR_DARK_IS_HIGH     0
+#define LDR_DARK_IS_HIGH     1
 #define LDR_HYSTERESIS       100    /* light turns on past threshold+100, off again past threshold-100 */

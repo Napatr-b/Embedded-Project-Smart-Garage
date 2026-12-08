@@ -2,8 +2,8 @@
 
 Stop gateway.py first (only one program can drive the servo). Uses DOOR_* settings from gateway-pi/.env.
 
-    python3 gateway-pi/servo_test.py            # interactive
-    python3 gateway-pi/servo_test.py sweep      # 0 -> 180 -> 0 once and exit
+    python3 gateway-pi/bench/servo_test.py            # interactive
+    python3 gateway-pi/bench/servo_test.py sweep      # 0 -> 180 -> 0 once and exit
 
 Commands: a number 0-180 (go to that angle), open, close, sweep, status, off, quit.
 After each command it prints what the Pi is really doing: pin mode, PWM on/off and pulse width,
@@ -17,6 +17,8 @@ import os
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # gateway modules
 
 from cloud_api import DEFAULT_ENV, load_env
 from door import DoorConfig, HardwarePwmServo, make_servo

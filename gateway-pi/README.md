@@ -52,7 +52,7 @@ The gateway averages the node's DHT and LDR readings over `READINGS_EVERY_S` (12
 
 ## Cloud: parking events and face snapshots
 
-The Pi never holds the Supabase secret key. It calls the dashboard API on Vercel with a device token, and the API writes to Supabase ([parking-mvp.md](../docs/parking-mvp.md)).
+The Pi never holds the Supabase secret key. It calls the dashboard API on Vercel with a device token, and the API writes to Supabase ([Cloud setup](../README.md#cloud-setup)).
 
 | Pi sends | API | Stored in Supabase |
 |---|---|---|
@@ -101,17 +101,17 @@ Wiring ([pin-map.md](../docs/pin-map.md)): servo signal → GPIO18 (pin 12), ser
 
 1. Hardware PWM (no jitter): add `dtoverlay=pwm,pin=18,func=2` to `/boot/firmware/config.txt` and reboot. Without it, use `DOOR_SERVO_DRIVER=gpiozero`.
 2. In `.env`: `DOOR_SERVO_DRIVER=hardware`, then find the angles: start with `DOOR_CLOSED_ANGLE=0`, `DOOR_OPEN_ANGLE=90` and adjust until the flap hangs closed at one and is fully open at the other.
-3. `python3 gateway-pi/gateway.py`: at start the door "homes" (servo to the closed angle) and the log shows `door: Closed, hall True`. If it says `hall False` with the door shut, the magnet is too far from the sensor or the output is not low with the magnet near.
+3. `python3 gateway-pi/gateway.py`: at start the door "homes" (servo to the closed angle) and the log shows `door: Closed, hall True`. If it says `hall False` (or logs `DOOR_NOT_SHUT`) with the door shut, the magnet is too far from the sensor or the output is not low with the magnet near.
 
 How it behaves:
 - An enrolled face opens it (one decision per visit). The dashboard's Open/Close toggle and Stop send commands; each gets `received`, `accepted`, then `completed` (or `rejected` with a reason).
-- The servo moves over `DOOR_TRAVEL_S` (slow on purpose). Closed is only reported after the hall sensor confirms it; no confirmation within the movement timeout (6 s) = **Fault**, and motion commands are refused until the gateway restarts.
+- The servo moves over `DOOR_TRAVEL_S` (slow on purpose). Closed is reported when the servo reaches the closed angle; the hall sensor only reports whether the flap is shut tight (`DOOR_NOT_SHUT` event if not), it never stops or faults the door. A movement that does not finish within the movement timeout = **Fault**.
 - People in front of the camera never stop the door (`DOOR_INTERLOCK=off`, the default): the camera watches the approach, not the swing of the flap. The door's safety is the slow ramp, the movement timeout, Stop on the dashboard and the hall sensor's shut-tight report. `DOOR_INTERLOCK=faces` (or `motion`) turns the old camera check back on: automatic closing then waits, and reverses, while a face (or any movement) is in view.
 - The dashboard's Close is the operator's decision: the camera does not hold it back (the camera watches the approach, not the swing of the flap). `DOOR_REMOTE_CAMERA_CHECK=1` applies the doorway check to it too. Stop always works.
 - The dashboard's Open holds the door for `DOOR_REMOTE_HOLD_S` (5 min), until Close, or until the bay ultrasonic sees a car park or leave (then it closes after `DOOR_CLOSE_AFTER_CAR_S`; `DOOR_HOLD_UNTIL_CAR=off` ignores the car, `always` also waits for a car after a face open). The page shows the countdown; Open again (or "ต่อเวลา 5 นาที") restarts it. Stop while open cancels the automatic close.
 - A face that is not recognised straight away is only reported as unknown after `VISION_UNKNOWN_AFTER_S` (3 s) of continuous unmatched presence, and any known match in that visit suppresses the unknown decision. If the same visit is recognised later, the door opens and the dashboard replaces the "unknown visitor" entry.
 - The servo signal is off while the door rests closed (no jitter); with hardware PWM (overlay) it is steady while open too.
-- Manual servo test without the gateway or any rule: stop `gateway.py`, then `python3 gateway-pi/servo_test.py` (type an angle, `open`, `close`, `sweep`). It prints whether the Pi is really sending the signal, which separates software problems from wiring/power problems.
+- Manual servo test without the gateway or any rule: stop `gateway.py`, then `python3 gateway-pi/bench/servo_test.py` (type an angle, `open`, `close`, `sweep`). It prints whether the Pi is really sending the signal, which separates software problems from wiring/power problems.
 - Stopping the gateway (Ctrl + C) or a crash turns the servo off and gravity closes the flap: keep hands clear.
 
 Without wiring, `DOOR_SERVO_DRIVER=sim` runs a pretend door so the dashboard buttons can be tried (data is marked simulated).
@@ -138,6 +138,6 @@ sudo systemctl enable --now smart-garage
 
 - Live log: `journalctl -u smart-garage -f` (Ctrl+C only stops watching)
 - Restart after `git pull` or a `.env` change: `sudo systemctl restart smart-garage`
-- Stop it to run `servo_test.py`, `ultrasonic.py` or `enroll.py`: `sudo systemctl stop smart-garage` (start again with `start`)
+- Stop it to run a bench test (`gateway-pi/bench/`), `ultrasonic.py` or `enroll.py`: `sudo systemctl stop smart-garage` (start again with `start`)
 - Turn off auto start: `sudo systemctl disable --now smart-garage`
 - Different user, folder or a venv: edit `User`, `WorkingDirectory` and `ExecStart` in the file, copy it again, `daemon-reload`.

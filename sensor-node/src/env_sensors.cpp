@@ -38,5 +38,5 @@ void env_read_dht(gp_readings_t *r) {
   float h = dht.readHumidity();
   if (!isnan(t)) r->temp_c_x100   = (int16_t)(t * 100);
   if (!isnan(h)) r->humidity_x100 = (uint16_t)(h * 100);
-  /* TODO: ENS160 over I2C (eco2_ppm, tvoc_ppb, aqi). Left 0 = "no reading". */
+  /* eco2_ppm, tvoc_ppb and aqi stay 0: no air-quality sensor on this node ("no reading" to the gateway). */
 }

@@ -1,4 +1,4 @@
-// Broker login for remote commands (PLAN.md D6). Each person types their own MQTT username/password on the
+// Broker login for remote commands. Each person types their own MQTT username/password on the
 // dashboard; it is never built into the JavaScript bundle (VITE_* values are public). Kept in sessionStorage,
 // so it is forgotten when the tab is closed. The broker's credentials/ACL decide who may publish commands.
 const KEY = 'smart-garage-broker-login';

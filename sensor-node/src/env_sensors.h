@@ -1,5 +1,5 @@
 #pragma once
-/* Environment sensors (DHT11/22, LDR, ENS160) and the RGB LED lighting.
+/* Environment sensors (DHT11, LDR) and the RGB LED lighting.
  * Ownership with FreeRTOS (see main.cpp): the light task is the only caller of env_ldr_raw() and
  * env_set_light(); the sensor task is the only caller of env_read_dht(). One owner per piece of
  * hardware means no mutex is needed. */

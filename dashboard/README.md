@@ -1,6 +1,6 @@
 # Web Dashboard
 
-รัน `npm.cmd ci` แล้วตั้งค่า Backend ตาม [คู่มือช่องจอดรถ](../docs/parking-mvp.md) จากนั้นรัน `npm.cmd run dev` หน้าเดียวแสดงประตู ช่องจอดรถ (จาก Supabase และ MQTT) ผู้มาที่ประตู ค่าเซนเซอร์ และประวัติเหตุการณ์ ค่าเริ่มต้นคือข้อมูลจริงผ่าน MQTT ใส่ `?mode=demo` ท้าย URL เพื่อใช้ข้อมูลจำลอง
+รัน `npm.cmd ci` แล้วตั้งค่า Backend ตาม [Cloud setup ใน README ราก](../README.md#cloud-setup) จากนั้นรัน `npm.cmd run dev` หน้าเดียวแสดงประตู ช่องจอดรถ (จาก Supabase และ MQTT) ผู้มาที่ประตู ค่าเซนเซอร์ และประวัติเหตุการณ์ ค่าเริ่มต้นคือข้อมูลจริงผ่าน MQTT ใส่ `?mode=demo` ท้าย URL เพื่อใช้ข้อมูลจำลอง
 
 ทดสอบ `npm.cmd test` และ `npm.cmd run build` โหมด MQTT ใช้ WSS ตั้งค่าจาก `.env.example` ห้ามใส่ secret ใน VITE_* เพราะ browser อ่านได้
 

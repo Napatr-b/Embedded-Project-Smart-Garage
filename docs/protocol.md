@@ -58,7 +58,7 @@ Delivery rate (node `delivered a/b`, gateway `delivery=`) is the packet delivery
 | `garage/<gw>/door/cmd` | cloud -> gw | `open` / `close` / `stop` |
 
 ### ประวัติช่องจอดรถ
-Gateway ส่ง `POST /api/parking` ผ่าน HTTPS ไปยัง Backend ที่บันทึกลง Supabase ดู [สัญญา API และการตั้งค่า](parking-mvp.md)
+Gateway ส่ง `POST /api/parking` ผ่าน HTTPS ไปยัง Backend ที่บันทึกลง Supabase ดู [สัญญา API และการตั้งค่า](../README.md#cloud-setup)
 
 ### LINE alerts (draft)
 Door fault/timeout, unknown face at the entrance, door left open, node offline.
